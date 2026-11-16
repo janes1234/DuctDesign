@@ -426,3 +426,67 @@ FodyWeavers.xsd
 
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
+
+# ===========================================================
+# Node / Vite / React (client)
+# ===========================================================
+
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# Build output
+dist/
+dist-ssr/
+build/
+*.local
+.vite/
+*.tsbuildinfo
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Test / coverage
+coverage/
+.nyc_output/
+playwright-report/
+test-results/
+
+# Caches
+.eslintcache
+.stylelintcache
+.cache/
+.parcel-cache/
+.turbo/
+
+# ===========================================================
+# Environment variables / secrets
+# ===========================================================
+.env
+.env.*
+!.env.example
+
+# ===========================================================
+# OS files
+# ===========================================================
+.DS_Store
+Thumbs.db
+Desktop.ini
+._*
+
+# ===========================================================
+# Editors
+# ===========================================================
+.idea/
+*.swp
+*.swo

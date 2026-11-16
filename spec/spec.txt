@@ -1,0 +1,408 @@
+================================================================================
+ DUCT DESIGN SOFTWARE
+================================================================================
+
+--------------------------------------------------------------------------------
+SUMMARY
+--------------------------------------------------------------------------------
+A web application, co-developed by Rickard Air Diffusion (software, UI, product
+data) and Spoormaker & Partners (engineering logic), for designing LOW-PRESSURE
+SUPPLY-AIR DUCTWORK FOR VAV DIFFUSERS using the STATIC REGAIN method. The
+engineer imports a floorplan, sketches single-line duct routes, places Rickard
+(or custom) diffusers and fittings, and the software auto-measures lengths,
+sizes every duct section so that static pressure at every diffuser take-off is
+roughly equal (target +/-5 Pa), flags best-practice violations on the drawing,
+handles multi-floor projects via linked risers, and outputs total system static
+pressure, diffuser NC, annotated drawings (DWG/DXF/PDF) and a bill of materials
+(CSV/Excel). The calculation engine must be a separate API, validated by
+Spoormaker against their manual calculations before the UI is finalised.
+
+DECISION (confirmed by Rickard): build OPTION 2 - "2D single line
+environment" (est. 12-18 months for a single graduate engineer).
+  Input:  user uploads scanned drawings, traces duct routes as single lines
+          over the background, places diffusers from drop-downs and links
+          them to ducts, enters airflows, picks fitting types from drop-downs.
+  Output: results table (duct sizes, terminal sizes, pressures) AND an
+          annotated single-line drawing (duct sizes, terminal sizes,
+          pressures).
+  Known risks (from [IMG]): competing products exist; more complex to
+          develop; vertical ducting is awkward in 2D (mitigated by riser
+          linking, F9); a 2D drawing component may carry a licence fee
+          (mitigated by using an open-source canvas library); the user may
+          still need to produce fabrication/installation drawings (mitigated
+          by DWG/DXF export, F15).
+Rejected alternatives: Option 1 (manual table input only, 6-12 months) -
+many such apps already exist and data entry is slow; Option 3 (3D CAD plugin
+for Revit/AutoCAD, 18-24 months) - licensing, user modelling expertise,
+complexity.
+
+--------------------------------------------------------------------------------
+1. ENGINEERING BACKGROUND (from [PPT])
+--------------------------------------------------------------------------------
+1.1 Why it matters
+  - VAV diffusers operate on low-pressure, pressure-dependent duct systems.
+    "Every Pa counts!" - good duct design practice is essential.
+  - Constant pressure control is needed to achieve correct airflows and
+    acceptable sound levels.
+
+1.2 Two design methods
+  Equal Friction (what we are NOT doing):
+    - Pressure falls at a constant rate due to friction; duct runs must be
+      short; branch velocities 4-6 m/s.
+    - Needs more ducting, more branches, "parallel ducting".
+  Static Regain (what we ARE doing):
+    - Aim: the same static pressure throughout the duct run. As velocity drops
+      after each take-off, velocity pressure converts back to static pressure
+      ("regain"), which offsets friction/fitting losses.
+    - Self-balancing, simpler layouts, less ducting.
+    - "Static regain myth": lower pressure does NOT mean bigger ducts overall.
+      Larger duct is only needed at the diffuser take-offs; riser and main
+      branch sizes stay the same. Savings come from eliminating parallel ducts.
+
+1.3 Best-practice rules (feed the validation HUD)
+  - T-junctions: a curved take-off is better than a square one.
+  - Flex duct length: ideal max <= 1.5 m (most common mistake; long flex makes
+    pressure vary between min and max control disk position). Use hard duct
+    when longer lengths are required.
+  - Flex bends: keep bends even (flex brackets are available).
+  - First (main) duct section velocity: not higher than 8 m/s.
+  - Duct velocity: must not drop below 2.5 m/s.
+  - Friction loss: must not exceed 1 Pa/m.
+  - Duct static pressure at each diffuser take-off: within +/-5 Pa of the
+    design static pressure.
+  - Elbows: bend radius ratio r/W < 0.5 is "Bending Radius too short"
+    (from Loss Coeff sheet; spec also mentions "inside bend radius rules").
+  - Layout: place diffusers optimally for air distribution; route duct with
+    the fewest bends and at similar distance from all diffusers.
+
+1.4 Design steps (current manual process, which the software automates)
+  1. Room load calculations (out of scope - done by the consultant) -> l/s per
+     room to meet load and fresh-air requirements.
+  2. Choose duct pressure: 30 Pa (reduced noise risk) to 40 Pa (fewer
+     diffusers possible in some spaces).
+  3. Select diffusers to match l/s using the catalogue TOTAL pressure.
+     Worked example: 30 Pa duct pressure, 150 and 155 l/s per diffuser,
+     250 mm neck diffusers.
+  4. Lay out diffusers and duct routing on the plan.
+  5. Mark up a schematic: diffuser airflows, number each section.
+  6. Measure each duct piece length (to the end of the reducer).
+  7. Enter branch details; record take-off position (parent section number).
+  8. Enter loss coefficients (typical values for preliminary design, exact
+     ASHRAE values for detailed design - ASHRAE Duct Fitting Database,
+     http://ductfitting.ashrae.org, or the ASHRAE app).
+  9. Size ducts section by section, starting with the first section (<= 8 m/s),
+     iterating until take-off static pressures are within 5 Pa of target, and
+     velocity/friction limits are met (red highlights show violations).
+
+1.5 Typical (conservative) loss coefficients Co for preliminary design
+    Bend ................................... 0.3
+    Reducer (<30 deg) ...................... 0.05
+    Reducer (<45 deg) ...................... 0.1
+    Pressure Control Damper (PCD) .......... 1.1
+    Branch ................................. 0.5
+  NOTE: for construction-grade design the exact coefficients must be computed.
+
+--------------------------------------------------------------------------------
+2. CALCULATION ENGINE - REVERSE-ENGINEERED FROM [XLS] "Duct Main"
+--------------------------------------------------------------------------------
+This is the reference implementation the engine must reproduce (then be
+certified by Spoormaker). The workbook in /spec is an empty template (inputs
+zeroed, so many cells show #N/A / #VALUE!); the PPT screenshots show it
+populated.
+
+2.1 Global inputs (cells J2-J10)
+    Ducting absolute roughness ......... 0.15 mm     (used)
+    Supply air density (rho) ........... 1.2 kg/m3   (used)
+    Unit design supply temp ............ 14 C        (NOT used by any formula)
+    Void temp .......................... 24 C        (NOT used)
+    Room design temp ................... 22 C        (NOT used)
+    Insulation thickness ............... 25 mm       (NOT used)
+    Correct vol's for duct heat gain ... Y/N         (NOT used - placeholder)
+    Total duct pressure at start ....... 90 Pa       (inlet total pressure)
+    Design static pressure at spigots .. 40 Pa       (target, +/-5 Pa band)
+  PPT: only roughness, total pressure at start and design static pressure
+  affect the required static pressures.
+  Also: project name, AHU name, date.
+
+2.2 Network structure
+  - Branch 1 = main duct run, plus up to 22 further branches (Branch 2..22),
+    each a block of up to 25 sections.
+  - Section numbering: <branch>.<seq>, e.g. 1.01, 1.02 ... 2.01, 2.02.
+  - Each branch has a "Branch Number"/take-off cell holding the PARENT SECTION
+    NUMBER it comes off (e.g. 1.05). Branches can come off the main run or off
+    other branches (i.e. the network is a TREE rooted at the AHU).
+  - The software replaces this with a real graph: nodes (AHU, junction/tee,
+    fitting, diffuser, riser up/down) and edges (duct sections).
+
+2.3 Per-section inputs (yellow cells)
+    G  Design spigot volume Qb (l/s) - diffuser flow taken off at this
+       section; 0 if no diffuser
+    H  Duct width, or diameter if round (mm)
+    I  Duct height (mm) - blank => round duct
+    J  Duct length (m)
+    K  Line loss coefficient Co (fitting loss for this section)
+    L  Branch loss coefficient Cc,b
+  Unlabelled helper columns A-E (A = C - B; D = "Branch Pa loss",
+  E = "Main Pa loss") - D is subtracted at branch inlets (see 2.5).
+
+2.4 Per-section calculations (row n; prev = row n-1)
+  Units inside formulas: Q in m3/s (= l/s / 1000), D in m.
+
+  Equivalent diameter (mm):
+      De = H                         if round
+      De = 2 * sqrt(H*I / pi)        if rectangular  (EQUAL-AREA equivalent,
+                                     not the Huebscher friction equivalent)
+  Duct area  Ac (mm2)       = pi * (De/2)^2
+  Area ratio  As/Ac         = Area(next) / Area(this)
+  Flow ratio  Qs/Qc         = Flow(next) / Flow(this)
+  Adjusted branch/spigot volume Q_takeoff (l/s)
+                            = G (spigot vol) + sum of total flows of all child
+                              branches that take off at this section
+  Duct volume Q (l/s):
+      first section of branch = branch total (sum of spigots + child branches)
+      subsequent              = Q(prev) - Q_takeoff(prev)
+  Velocity V (m/s)          = 4 * Q / (pi * De^2)
+  Friction rate (Pa/m)      = 0.109136 * Q^1.9 / De^5.02 * roughness_mm
+  Friction loss (Pa)        = friction rate * length
+  Fitting loss (Pa)         = Co * 0.5 * rho * V^2
+  Velocity pressure Pv (Pa) = 0.5 * rho * V^2
+  Total pressure Pt (Pa):
+      first row: Pt(inlet) = "Total duct pressure at start" (main run) or
+                 parent's Pt at take-off section minus branch loss (branches)
+      Pt(n) = Pt(n-1) - FittingLoss(n-1) - FrictionLoss(n)
+      (the fitting loss of a section is applied at the start of the next)
+  Static pressure Ps (Pa)   = Pt - Pv
+  Duct surface area (m2)    = pi * De_m * L         if round
+                            = 2 * (W_m + H_m) * L   if rectangular
+                            (sheet-metal area, used for costing)
+  Branch/main totals: total flow, total length, total friction loss, total
+  fitting loss, total surface area.
+
+2.5 Branch inlet pressure
+  Branch k inlet Pt = VLOOKUP(take-off section, parent block, Pt) - D<row>.
+  In the template the subtracted D cell is a fixed row (D23, D24, D25...) per
+  branch rather than the take-off row -> likely a spreadsheet quirk/bug. To be
+  confirmed with Spoormaker: branch inlet Pt should be parent Pt at take-off
+  minus branch take-off loss (Cc,b * Pv).
+
+2.6 Validation rules encoded as conditional formatting
+  - Ps outside [design static - 5, design static + 5] Pa -> highlight
+  - Ps < 0 -> highlight
+  - Friction rate > 1 Pa/m -> highlight
+  - Velocity > 8 m/s or < 2.5 m/s -> highlight
+
+2.7 Items flagged for Spoormaker's confirmation (engine must not guess)
+  - Friction formula multiplied by roughness in mm (empirical; non-standard vs
+    Colebrook/Altshul-Tsal). Confirm or replace.
+  - Equal-area vs Huebscher equivalent diameter for rectangular ducts.
+  - Branch inlet loss reference (2.5).
+  - Branch child-sum ranges differ between rows (AC:AJ vs AC:AQ) - quirk.
+  - Heat-gain correction inputs exist but are unused - in or out of scope?
+  - Flat-oval equivalent formula (required by [DOC], not in sheet).
+  - Safety factors (Spoormaker IP, not in sheet).
+  - NC estimation method per diffuser (from Rickard catalogue data).
+
+--------------------------------------------------------------------------------
+3. FITTING LOSS COEFFICIENTS - [XLS] "Loss Coeff"
+--------------------------------------------------------------------------------
+Standalone calculators using ASHRAE fitting tables with bilinear
+interpolation (ROUNDDOWN/ROUNDUP to table grid, then linear interpolation on
+both axes). Results are copied by hand into the K/L columns. The software must
+compute these automatically from fitting type + geometry.
+
+  Tees:
+    SR5 - Tee, 45 deg entry branch, diverging tee
+      Cb (branch) table: rows Ab/Ac 0.1..0.9, cols Qb/Qc 0.1..0.9
+      Cs (straight) table: rows As/Ac, cols Qs/Qc
+      Inputs: main (Qc, Ac), branch (Qb, Ab), continuing (Qs, As).
+  Rectangular bends:
+    CR3-1  Elbow, smooth radius, without vanes
+           Co = Cp * K;  Cp table rows r/W (0.5,0.75,1,1.5,2), cols H/W
+           (0.25..8); angle factor K vs angle (0..180 deg:
+           0,0.31,0.45,0.6,0.78,0.9,1.0,1.13,1.2,1.28,1.4); r/W < 0.5 error.
+    CR3-3  Elbow, smooth radius, one splitter vane (curve ratio, throat R/W)
+    CR3-6  Elbow, mitered
+    CR3-9  Elbow, mitered 90 deg, single-thickness vanes (design 1 / design 4)
+    CR3-12 Elbow, mitered 90 deg, single-thickness vanes (design 2)
+    CR3-15 Elbow, mitered 90 deg, double-thickness vanes (design 2)
+    CR3-16 Elbow, mitered 90 deg, double-thickness vanes (design 3)
+  Dampers:
+    CR9-3  Parallel blades
+    CR9-4  Opposed blades
+  Full table values are in the workbook and must be extracted into the
+  engine's fitting database (versioned; see governance 7.3). ASHRAE data
+  licensing must be checked before redistributing it in a product.
+
+--------------------------------------------------------------------------------
+4. COSTING - [XLS] "Costing" (basis for the BOM)
+--------------------------------------------------------------------------------
+  - Pulls every section (number, W, H, length) from "Duct Main".
+  - Duct type IDs 1-7 with $/m2 rates: 1 bare duct 45; 2 38mm external insul.
+    40; 3 38mm internally insulated 81; 4 50mm internal 84; 5 75mm external 86;
+    6 75mm internal 90; 7 (unnamed) 85.
+  - Girth = 2*(W+H) (+ 4x insulation thickness for insulated types), area =
+    girth * length, duct cost = area * bare rate + insulation cost.
+  - Installation rates by girth band (incl. 10% hanging): 0-1.0 m, 1.1-2.5 m
+    (95), 2.6-3.5 m (125), 3.5+ m (160); multiplied by length * 1.1.
+  - Summary: total lineal m, duct m2, duct cost, install cost, ancillary,
+    total. Note: 50 mm external lagging add 10%.
+  - Sheet has #REF! errors in the template - treat as indicative only.
+  [DOC] requires a BOM (quantities, not necessarily prices): duct lengths
+  grouped by size, fittings, diffusers -> CSV/Excel. Pricing is optional.
+
+--------------------------------------------------------------------------------
+5. FUNCTIONAL REQUIREMENTS - [DOC]
+--------------------------------------------------------------------------------
+5.1 Out of scope (prerequisites done by the consultant)
+  - Room heating/cooling loads, AC system type, max airflow per room.
+
+5.2 Project setup & routing
+  F1  Import floorplan (image or CAD file) and scale it (calibrate a known
+      distance).
+  F2  Enter required air volume per room at max load; set global target duct
+      static pressure.
+  F3  Sketch duct routes as single lines on the plan. Set max allowable duct
+      height and default duct attributes. Divide the route into sections for
+      sizing.
+  F4  Place diffusers and fittings (bends, junctions, take-offs,
+      straighteners, duct re-sizing/reducers) on the plan BEFORE calculation.
+      Positions drive auto-calculated duct lengths. Validate best practice
+      (e.g. inside bend radius) during this step.
+  F5  Confirm design parameters before calculating: max/min velocities and
+      whether target static pressure applies per section (e.g. risers may
+      have different static pressure levels).
+
+5.3 Diffuser selection & database
+  F6  Proprietary Rickard Component Database: filter/select diffusers by
+      target neck total pressure, max airflow, throw, NC level, architectural
+      requirements. Selection auto-pulls pressure-drop curves and K-factors
+      into the engine. Includes VAV performance curves.
+  F7  Custom/non-Rickard diffusers: user enters type, size, max volume,
+      pressure drop, etc.
+
+5.4 Multi-floor / risers
+  F8  One tab per floor (bottom of the workspace) within one project.
+  F9  "Riser Down" node on one floor links to "Riser Up" node on another.
+      Each floor calculated individually; total supply volume aggregated back
+      through linked risers to size the main vertical riser and central AHU.
+
+5.5 Calculation & conflict resolution
+  F10 Static-regain sizing per Spoormaker formulas; output a scaled 2D top
+      view with duct sizes/heights labelled.
+  F11 Auto-resolve: if optimal round duct exceeds max duct height, suggest an
+      equivalent rectangular or flat-oval duct with the required free area.
+  F12 Live adjustment: user can resize any duct; system recalculates in real
+      time until parameters are satisfied.
+  F13 Final AHU/DX/FCU fan size and supply volume determined after the duct
+      design is finalised.
+
+5.6 Outputs
+  F14 System Total Static Pressure (Pa) for fan duty; Estimated NC per
+      diffuser.
+  F15 Export annotated 2D layout to DWG, DXF, PDF.
+  F16 BOM export to CSV/Excel: duct lengths by size, fittings, diffusers,
+      grouped and counted.
+  (Implied by Option 2) Tabular results: duct sizes, terminal sizes, pressures.
+
+--------------------------------------------------------------------------------
+6. UI REQUIREMENTS - [DOC]
+--------------------------------------------------------------------------------
+  U1  Infinite 2D canvas, zoom + pan (WebGL or HTML5 Canvas) as the central
+      workspace.
+  U2  Permanent UI only on the screen perimeter - maximise plan visibility.
+  U3  Contextual floating tool palettes (Place Diffuser, Draw Duct, Select...)
+      instead of dense ribbons.
+  U4  Touch-friendly: all targets >= 44x44 px (tablets, on-site installers).
+  U5  Collapsible right-hand property inspector, shown only when something is
+      selected.
+  U6  Dynamic drop-downs per object type: ducts -> max height, material,
+      shape; bends -> fitting type, straighteners; etc.
+  U7  Non-intrusive validation HUD, real-time best-practice checks.
+  U8  Visual cues not pop-ups: colour highlighting on the drawing (e.g. orange
+      tight bend), hoverable warning icons.
+  U9  Every warning can be manually overridden (record the override).
+  U10 Bottom tab bar for floors/sections ("Floor 1", "Floor 2").
+
+--------------------------------------------------------------------------------
+7. NON-FUNCTIONAL, ARCHITECTURE & GOVERNANCE - [DOC]
+--------------------------------------------------------------------------------
+7.1 Architecture
+  N1  API-first: the Calculation Engine is completely separate from the UI
+      and exposed as an API, so it can be plugged into other tools later
+      without rewriting the core.
+  N2  Units: instant metric (L/s, Pa, m/mm) <-> imperial (CFM, in.wg., inches)
+      switching without affecting equations (store SI, convert at display).
+  N3  Performance: live recalculation on large multi-zone buildings without
+      lag or freezing when one diffuser/duct changes.
+  N4  Secure cloud hosting; floorplans and layouts private, never shared; ToS
+      guaranteeing this for consultants.
+
+7.2 Joint venture
+  - Name: neutral/functional, e.g. "StatiCalc Professional". Tagline:
+    "Co-developed by Rickard Air Diffusion and Spoormaker & Partners".
+  - Spoormaker: engineering logic - fluid dynamics, fitting coefficients,
+    safety factors, ideal workflow.
+  - Rickard: software engineering, UI, VAV performance curve integration,
+    product data.
+  - IP: Rickard owns codebase, UI, product database. Spoormaker owns the
+    static regain methodology and safety-factor algorithms -> keep those in an
+    isolated, clearly-bounded module/package in the engine.
+
+7.3 Validation & standards maintenance
+  V1  Before the UI is finalised, deliver a SANDBOX of the calculation engine
+      API to Spoormaker; they run manual calcs in parallel to certify accuracy.
+  V2  Defined process + ownership for auditing/updating ASHRAE fitting loss
+      coefficients and local building codes (versioned coefficient data;
+      record which version each project was calculated with).
+
+--------------------------------------------------------------------------------
+8. DATA MODEL (proposed, derived from the above)
+--------------------------------------------------------------------------------
+  Project { name, units, settings(rho, roughness, inlet total Pa, target
+            static Pa, tolerance, vmin, vmax, max friction, default max duct
+            height), floors[], coefficientDbVersion, owner }
+  Floor   { name, floorplan(file, scale, offset, rotation), nodes[], edges[] }
+  Node    { id, type: AHU | Junction(tee/wye, take-off style) | Fitting(bend,
+            reducer, damper, straightener) | Diffuser | RiserUp | RiserDown,
+            position, properties, linkedRiserId?, warningOverrides[] }
+  Edge (duct section) { id, from, to, polyline, length(auto), shape(round |
+            rect | flat-oval), size, material, maxHeight, isFlex,
+            staticPressureOverride?, sectionLabel }
+  Diffuser{ catalogueId | custom{type,size,maxVolume,pressureDrop},
+            designFlow, neckSize, NC data, pressure curves, K-factor }
+  Results (per edge) { Q, De, area, V, frictionRate, frictionLoss,
+            fittingLoss, Pv, Pt, Ps, surfaceArea, warnings[] }
+          (per project) { system total static pressure, AHU flow, NC per
+            diffuser, BOM }
+
+--------------------------------------------------------------------------------
+9. ACCEPTANCE / TEST BASIS
+--------------------------------------------------------------------------------
+  - Engine reproduces the Excel "Duct Main" results for the same inputs
+    (golden tests; populate the template with the PPT worked example:
+    main run 1.01-1.09, spigots 155/150/150/150/155 l/s, inlet 110 Pa,
+    lengths 0.5/1.0/23.0/0.5/5.2/5.4/5.4/4.2/3.7 m,
+    Co 0.00/1.10/0.30/0.10/0.30/0.05/0.05/0.05/0.05).
+  - Spoormaker sign-off on parallel manual calculations (V1).
+  - Unit switching round-trips without changing results.
+  - Recalculation of a large multi-floor project stays interactive (target:
+    well under 100 ms per edit).
+  - Exported DXF/DWG opens in AutoCAD with correct scale; BOM totals match
+    engine results.
+
+--------------------------------------------------------------------------------
+10. OPEN QUESTIONS
+--------------------------------------------------------------------------------
+  1. Spoormaker's exact static regain formulas and safety factors (sheet uses
+     an empirical friction formula - see 2.7).
+  2. Format and availability of the Rickard Component Database (diffuser
+     pressure curves, K-factors, NC, throw, VAV curves).
+  3. NC estimation method.
+  4. ASHRAE fitting data licensing for commercial use.
+  5. Which CAD import formats are mandatory at launch (DWG vs DXF vs PDF).
+  6. Hosting region / data residency requirements.
+  7. Is costing (prices) required, or BOM quantities only?
+  8. Return air / exhaust in scope? (Everything in the sources is supply air.)
+  9. Duct heat-gain correction - in or out of scope?
+ 10. Single-user vs team collaboration / project sharing within a firm.
+================================================================================
