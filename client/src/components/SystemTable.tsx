@@ -19,6 +19,11 @@ interface Props {
   /** Null when the input can't be calculated (see the error banner). */
   result: SystemResult | null
   onChange: (input: EditorInput) => void
+  /** Sections come from the Trace drawing: routes, lengths and airflows are read-only here. */
+  linked?: boolean
+  /** Section highlighted in both tabs. */
+  selectedId?: string | null
+  onSelect?: (id: string | null) => void
 }
 
 const n = (v: number | undefined, d = 1) => (v === undefined ? '' : v.toFixed(d))
@@ -27,7 +32,7 @@ const n = (v: number | undefined, d = 1) => (v === undefined ? '' : v.toFixed(d)
 const fittingSummary = (s: EditorSection) =>
   s.fittings.map((f) => (f.count > 1 ? `${f.name || 'Custom'} ×${f.count}` : f.name || 'Custom')).join(', ')
 
-export function SystemTable({ input, result, onChange }: Props) {
+export function SystemTable({ input, result, onChange, linked = false, selectedId = null, onSelect }: Props) {
   const resultById = new Map(result?.sections.map((r) => [r.id, r]))
   const flagsOf = (id: string) => new Set<CheckId>(result?.flags.filter((f) => f.sectionId === id).map((f) => f.check))
   const set = (id: string, patch: Parameters<typeof updateSection>[2]) => onChange(updateSection(input, id, patch))
@@ -80,12 +85,20 @@ export function SystemTable({ input, result, onChange }: Props) {
               const hasChildren = childBranches(input, s.id).length > 0
               const onlyMain = s.branchId === 1 && input.sections.filter((x) => x.branchId === 1).length === 1
               return (
-                <tr key={s.id}>
-                  <td className="id">{s.id}</td>
-                  <td><NumberInput value={s.spigotQLps} min={0} onChange={(v) => set(s.id, { spigotQLps: v ?? 0 })} /></td>
+                <tr key={s.id} className={s.id === selectedId ? 'selected' : undefined}>
+                  <td className="id">
+                    <button className="id-button" title="Select this section (also highlights it in Trace)" onClick={() => onSelect?.(s.id === selectedId ? null : s.id)}>
+                      {s.id}
+                    </button>
+                  </td>
+                  <td className={linked ? 'locked' : undefined} title={linked ? 'Set by the diffusers in Trace' : undefined}>
+                    {linked ? n(s.spigotQLps, 0) : <NumberInput value={s.spigotQLps} min={0} onChange={(v) => set(s.id, { spigotQLps: v ?? 0 })} />}
+                  </td>
                   <td><NumberInput value={s.widthMm} min={0} onChange={(v) => set(s.id, { widthMm: v ?? 0 })} /></td>
                   <td><NumberInput value={s.heightMm} min={0} allowNull onChange={(v) => set(s.id, { heightMm: v })} /></td>
-                  <td><NumberInput value={s.lengthM} min={0} onChange={(v) => set(s.id, { lengthM: v ?? 0 })} /></td>
+                  <td className={linked ? 'locked' : undefined} title={linked ? 'Measured from the drawing in Trace' : undefined}>
+                    {linked ? n(s.lengthM, 2) : <NumberInput value={s.lengthM} min={0} onChange={(v) => set(s.id, { lengthM: v ?? 0 })} />}
+                  </td>
                   <td>
                     <button
                       className={`fittings-cell ${s.fittings.length ? '' : 'empty'}`}
@@ -108,7 +121,7 @@ export function SystemTable({ input, result, onChange }: Props) {
                   <td className={`out ${bad('takeOffStatic') ?? (r?.hasTakeOff && r.psInBand ? 'good' : '')}`}>
                     {n(r?.staticPressurePa)}
                   </td>
-                  <td className="actions">
+                  <td className="actions" hidden={linked}>
                     <button title="Insert a section after this one" onClick={() => onChange(insertSectionAfter(input, s.id))}>+</button>
                     <button title="Start a new branch from the end of this section" onClick={() => onChange(addBranch(input, s.id))}>⑂</button>
                     <button

@@ -1,0 +1,144 @@
+.app-menu {
+  position: relative;
+  flex: none;
+}
+
+.app-menu-trigger {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  padding: 0 var(--s1);
+  border-color: transparent;
+  background: none;
+}
+
+.app-menu-trigger .chevron {
+  fill: none;
+  stroke: var(--ink-muted);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.app-menu-trigger[aria-expanded='true'] {
+  background: var(--sunk);
+  border-color: var(--hairline);
+}
+
+/* Popover: grows from the trigger (top-left). Transitions, not keyframes, so a
+   quick open/close retargets smoothly. Exit is faster than enter. */
+.app-menu-list {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 50;
+  min-width: 232px;
+  padding: var(--s1);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-float);
+  transform-origin: top left;
+  opacity: 0;
+  transform: translateY(-4px) scale(0.97);
+  visibility: hidden;
+  transition:
+    opacity var(--t-exit) var(--ease-out),
+    transform var(--t-exit) var(--ease-out),
+    visibility 0s linear var(--t-exit);
+}
+
+.app-menu-list[data-open='true'] {
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  transition:
+    opacity var(--t-pop) var(--ease-out),
+    transform var(--t-pop) var(--ease-out),
+    visibility 0s;
+}
+
+.app-menu-list [role='menuitem'] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 30px;
+  padding: 0 var(--s2);
+  border: none;
+  border-radius: var(--r-sm);
+  background: none;
+  font-size: 13px;
+  font-weight: 400;
+  text-align: left;
+  transition: none;
+}
+
+.app-menu-list [role='menuitem']:active {
+  transform: none;
+}
+
+.app-menu-list [role='menuitem']:focus-visible {
+  outline: none;
+  background: var(--sunk);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .app-menu-list [role='menuitem']:hover {
+    background: var(--sunk);
+  }
+}
+
+.app-menu-list kbd {
+  font: 11px var(--font-mono);
+  color: var(--ink-muted);
+}
+
+.app-menu-list hr {
+  border: none;
+  border-top: 1px solid var(--hairline);
+  margin: var(--s1) 0;
+}
+
+.theme-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  padding: var(--s1) var(--s2);
+  font-size: 13px;
+}
+
+/* Segmented control: the current theme sits on a surface chip. */
+.segmented {
+  display: flex;
+  padding: 2px;
+  gap: 2px;
+  background: var(--sunk);
+  border-radius: var(--r-sm);
+}
+
+.segmented button {
+  height: 22px;
+  padding: 0 var(--s2);
+  border: none;
+  background: none;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  transition: none;
+}
+
+.segmented button[aria-checked='true'] {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 0 0 1px var(--hairline);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-menu-list,
+  .app-menu-list[data-open='true'] {
+    transform: none;
+  }
+}

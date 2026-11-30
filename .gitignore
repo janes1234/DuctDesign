@@ -490,3 +490,9 @@ Desktop.ini
 .idea/
 *.swp
 *.swo
+
+# Client drawings: keep local only
+spec/*.dwg
+spec/*.DWG
+spec/*.dxf
+spec/*.DXF

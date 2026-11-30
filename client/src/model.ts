@@ -1,6 +1,8 @@
 // Pure functions that change a system. Components call these and never
 // edit the system directly, so numbering and fitting rules live in one place.
 import { TYPICAL_COEFFICIENTS, type Section, type SystemInput } from 'duct-engine'
+import { emptyDrawing, parseDrawing, type Drawing } from './trace/drawing'
+import type { SectionSource } from './trace/network'
 
 /** One fitting in a section. `count` of them, each with loss coefficient `co`. */
 export interface Fitting {
@@ -15,6 +17,8 @@ export interface Fitting {
  */
 export interface EditorSection extends Section {
   fittings: Fitting[]
+  /** Set when the section was built from the Trace drawing. */
+  source?: SectionSource
 }
 
 export interface EditorInput extends Omit<SystemInput, 'sections'> {
@@ -24,6 +28,10 @@ export interface EditorInput extends Omit<SystemInput, 'sections'> {
 export interface DuctSystem {
   name: string
   input: EditorInput
+  /** What was traced on the plan (Trace tab). */
+  drawing: Drawing
+  /** True when the sheet's sections are built from the drawing. */
+  linked: boolean
 }
 
 /** The fittings offered as quick-add buttons. */
@@ -58,6 +66,8 @@ const newSection = (branchId: number, from?: Section): EditorSection => ({
 export function emptySystem(): DuctSystem {
   return {
     name: 'New system',
+    drawing: emptyDrawing(),
+    linked: false,
     input: renumber({
       globals: { ...DEFAULT_GLOBALS },
       branches: [{ id: 1, parentSectionId: null, branchCcb: null }],
@@ -170,7 +180,7 @@ const isFitting = (f: unknown): f is Fitting => {
 
 /** Loose check that a parsed JSON file looks like a saved system; fills in fittings for old files. */
 export function parseSystem(json: unknown): DuctSystem {
-  const o = json as { name?: unknown; input?: Partial<SystemInput> }
+  const o = json as { name?: unknown; input?: Partial<SystemInput>; drawing?: unknown; linked?: unknown }
   const inp = o?.input
   if (!inp || typeof inp !== 'object' || !inp.globals || !Array.isArray(inp.branches) || !Array.isArray(inp.sections)) {
     throw new Error('Not a duct system file (expected name and input with globals, branches, sections).')
@@ -178,10 +188,14 @@ export function parseSystem(json: unknown): DuctSystem {
   const sections = (inp.sections as (Section & { fittings?: unknown })[]).map((s): EditorSection => {
     const fittings =
       Array.isArray(s.fittings) && s.fittings.every(isFitting) ? (s.fittings as Fitting[]) : fittingsFromCo(s.co)
-    return { ...s, fittings, co: totalCo(fittings) }
+    const src = (s as { source?: SectionSource }).source
+    const source = src && typeof src.key === 'string' && Array.isArray(src.points) ? src : undefined
+    return { ...s, fittings, co: totalCo(fittings), source }
   })
   return {
     name: typeof o.name === 'string' ? o.name : 'Untitled',
+    drawing: parseDrawing(o.drawing),
+    linked: o.linked === true,
     input: renumber({ globals: inp.globals, branches: inp.branches, sections }),
   }
 }

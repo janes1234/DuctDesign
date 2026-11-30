@@ -1,13 +1,37 @@
 .fittings {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 16px 20px;
-  min-width: 520px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  padding: var(--s4) var(--s6);
+  min-width: 560px;
   max-width: 90vw;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-float);
+  /* Exit: quick fade, ease-out (never ease-in). Modal stays centred, so no origin. */
+  opacity: 0;
+  transform: scale(0.98);
+  transition:
+    opacity var(--t-exit) var(--ease-out),
+    transform var(--t-exit) var(--ease-out),
+    overlay var(--t-exit) allow-discrete,
+    display var(--t-exit) allow-discrete;
+}
+
+.fittings[open] {
+  opacity: 1;
+  transform: none;
+  transition-duration: var(--t-dialog);
+}
+
+@starting-style {
+  .fittings[open] {
+    opacity: 0;
+    transform: scale(0.98);
+  }
 }
 
 .fittings::backdrop {
-  background: #0006;
+  background: var(--scrim);
 }
 
 .fittings header {
@@ -24,11 +48,11 @@
 }
 
 .fittings .muted {
-  color: var(--muted);
+  color: var(--ink-muted);
 }
 
 .fittings .empty {
-  color: var(--muted);
+  color: var(--ink-muted);
   margin: 8px 0 12px;
 }
 
@@ -43,7 +67,7 @@
 .fittings td {
   padding: 3px 6px;
   text-align: right;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--hairline);
 }
 
 .fittings th:first-child,
@@ -54,13 +78,13 @@
 .fittings th small {
   display: block;
   font-weight: normal;
-  color: var(--muted);
+  color: var(--ink-muted);
 }
 
 .fittings .name {
   width: 100%;
   min-width: 200px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--hairline);
   border-radius: 3px;
   padding: 1px 4px;
   background: transparent;
@@ -98,7 +122,7 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--hairline);
   padding-top: 12px;
 }
 

@@ -1,0 +1,58 @@
+/* Loading over the drawing area (the element it is placed in must be positioned).
+   Waits 150ms before fading in, so fast loads never flash. */
+.loading-screen {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s4);
+  background: color-mix(in srgb, var(--paper) 88%, transparent);
+  color: var(--ink-muted);
+  animation: loading-screen-in var(--t-dialog) var(--ease-out) 150ms both;
+}
+
+.loading-screen p {
+  margin: 0;
+  font-size: 12px;
+}
+
+@keyframes loading-screen-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* The rotor turns about its centre. A brisk constant spin reads as "working
+   fast"; linear because it is continuous motion. Runs on the compositor, so it
+   stays smooth while the main thread is busy. */
+.logo-rotor {
+  transform-box: view-box;
+  transform-origin: 50% 50%;
+}
+
+.logo-rotor.spinning {
+  animation: logo-spin 0.9s linear infinite;
+}
+
+@keyframes logo-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Reduced motion: no spinning; the static logo and message still say "loading". */
+@media (prefers-reduced-motion: reduce) {
+  .logo-rotor.spinning {
+    animation: none;
+  }
+
+  .loading-screen {
+    animation-duration: var(--t-pop) !important;
+  }
+}

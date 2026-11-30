@@ -1,42 +1,128 @@
-/* Page layout: toolbar and status banner. */
-.toolbar {
+/* App shell: top bar, tabs, and the sheet view's banner. */
+.app {
   display: flex;
-  gap: 6px;
+  flex-direction: column;
+  height: 100%;
+}
+
+.topbar {
+  display: flex;
   align-items: center;
-  margin-bottom: 12px;
+  gap: var(--s2);
+  height: var(--toolbar);
+  padding: 0 var(--s3);
+  background: var(--surface);
+  border-bottom: 1px solid var(--rule);
+  flex: none;
 }
 
-.toolbar .name {
-  font-size: 18px;
+.topbar .name {
+  font-size: 16px;
   font-weight: 600;
-  flex: 1;
-  max-width: 640px;
+  width: 340px;
+  height: 28px;
   border: 1px solid transparent;
+  border-radius: var(--r-sm);
   background: none;
-  padding: 2px 4px;
+  padding: 0 var(--s1);
+  text-overflow: ellipsis;
 }
 
-.toolbar .name:hover,
-.toolbar .name:focus {
-  border-color: var(--border);
+.topbar .name:hover,
+.topbar .name:focus {
+  border-color: var(--hairline);
+}
+
+.topbar .spacer {
+  flex: 1;
+}
+
+/* Tabs: square, underlined in ink; switching is instant (used constantly). */
+.tabs {
+  display: flex;
+  align-self: stretch;
+  margin-left: var(--s3);
+}
+
+.tabs button {
+  height: auto;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--ink-muted);
+  padding: 0 var(--s3);
+  transition: none;
+}
+
+.tabs button[aria-selected='true'] {
+  color: var(--ink);
+  border-bottom-color: var(--ink);
+}
+
+.tabs button:active {
+  transform: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tabs button:hover:not([aria-selected='true']) {
+    background: none;
+    color: var(--ink);
+  }
+}
+
+.tabs kbd,
+.topbar kbd {
+  font: 11px var(--font-mono);
+  color: var(--ink-muted);
+  margin-left: var(--s1);
+}
+
+.view {
+  flex: 1;
+  min-height: 0;
+}
+
+.view.sheet {
+  overflow: auto;
+  padding: var(--s4) var(--s6);
 }
 
 .banner {
-  padding: 6px 10px;
-  border-radius: 6px;
-  margin: 0 0 12px;
+  padding: var(--s2) var(--s3);
+  border-radius: var(--r-md);
+  margin: 0 0 var(--s3);
 }
 
 .banner ul {
-  margin: 4px 0 0;
+  margin: var(--s1) 0 0;
   padding-left: 20px;
 }
 
 .banner.ok {
-  background: color-mix(in srgb, var(--good) 15%, transparent);
+  background: var(--stamp-tint);
+  color: var(--stamp);
 }
 
 .banner.warn,
 .banner.error {
-  background: color-mix(in srgb, var(--bad) 15%, transparent);
+  background: var(--redline-tint);
+  color: var(--redline);
+}
+
+.banner b {
+  font-family: var(--font-mono);
+}
+
+/* Sheet built from the Trace drawing */
+.banner.linked {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  background: var(--accent-tint);
+  color: var(--ink);
+}
+
+.banner.linked button {
+  margin-left: auto;
 }

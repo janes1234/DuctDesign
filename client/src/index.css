@@ -1,32 +1,110 @@
-/* App-wide: theme colours, base font, and the shared status classes. */
-:root {
-  font: 13px/1.4 system-ui, 'Segoe UI', Roboto, sans-serif;
-  color-scheme: light dark;
-  --border: #8884;
-  --muted: #8888;
-  --bad: #d33;
-  --good: #2a8a4a;
-  --out-bg: #8881;
+/* App-wide base styles. Colours, fonts and motion come from styles/tokens.css. */
+@import './styles/tokens.css';
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
 }
 
 body {
+  font: 13px/1.45 var(--font-sans);
+  color: var(--ink);
+  background: var(--paper);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+  font-weight: 600;
   margin: 0;
-  padding: 16px 24px;
 }
 
 button,
 select,
 input {
   font: inherit;
+  color: inherit;
 }
 
-/* Value that breaks a check */
+/* Buttons: secondary by default; .primary for the one action that moves work forward. */
+button {
+  height: 28px;
+  padding: 0 var(--s3);
+  font-weight: 600;
+  font-size: 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  cursor: pointer;
+  transition:
+    background-color var(--t-hover) ease,
+    transform var(--t-press) var(--ease-out);
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  button:hover:not(:disabled) {
+    background: var(--sunk);
+  }
+
+  button.primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+  }
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Every number is mono, with a slashed zero. */
+.mono,
+.num {
+  font-family: var(--font-mono);
+  font-feature-settings: 'zero' 1;
+}
+
+/* Value that breaks a check: colour, weight and (elsewhere) a message. */
 .bad {
-  color: var(--bad);
+  color: var(--redline);
   font-weight: 600;
 }
 
 /* Value that meets its target */
 .good {
-  color: var(--good);
+  color: var(--stamp);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
 }
