@@ -1,0 +1,23 @@
+.globals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin: 0 0 12px;
+}
+
+.globals label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--muted);
+}
+
+.globals span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: CanvasText;
+}

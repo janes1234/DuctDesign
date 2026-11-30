@@ -13,14 +13,15 @@ engine/
 │   ├── types.ts              ← what the data looks like (inputs and results)
 │   ├── calculate.ts          ← the main job: walks the duct network, section by section
 │   ├── geometry.ts           ← shapes: equivalent diameter, areas, velocity, Pv
-│   ├── friction.ts           ← friction rate (Pa/m)
+│   ├── friction.ts           ← friction rate (Pa/m): Darcy-Weisbach + Colebrook
 │   ├── checks.ts             ← the rules: ±5 Pa, min/max velocity, max friction
 │   └── coefficients.ts       ← typical loss coefficients (bend 0.3, damper 1.1, …)
 │
 ├── test/                     ← proof that the engine is right
 │   ├── fixtures/
 │   │   └── worked-example.json   ← the manual's example (p.8–9): inputs + expected answers
-│   ├── worked-example.test.ts    ← checks every number against the manual
+│   ├── worked-example.test.ts    ← checks the manual's example (geometry and flows against the manual, pressures by Colebrook)
+│   ├── friction.test.ts          ← checks Colebrook against Moody-chart reference values
 │   └── options.test.ts           ← checks the switches and the error messages
 │
 ├── dist/                     ← built output (made by `npm run build`, don't edit)
@@ -108,6 +109,7 @@ Each section row has the same columns as the sheet:
 | `frictionRatePaM`, `frictionLossPa` | Friction rate, friction loss                       | `friction.ts`  |
 | `velocityPressurePa`                | Pv                                                 | `geometry.ts`  |
 | `fittingLossPa`                     | Fitting loss                                       | `calculate.ts` |
+| `sectionLossPa`                     | Sectional loss = friction + fitting (ASHRAE Eq. 33) | `calculate.ts` |
 | `totalPressurePa`                   | Pt                                                 | `calculate.ts` |
 | `staticPressurePa`                  | Ps                                                 | `calculate.ts` |
 | `surfaceAreaM2`                     | Duct surface                                       | `geometry.ts`  |
@@ -139,7 +141,8 @@ For each section, top to bottom:
 1. **Flow:** first section gets the branch total; each next one gets the previous flow minus what left at the end of the previous section.
 2. **Size:** equivalent diameter and area from W × H.
 3. **Speed:** velocity = flow ÷ area, then Pv = ½ × ρ × V².
-4. **Losses:** friction = rate × length; fitting = Co × Pv.
+4. **Losses:** friction = rate × length, with the rate from Darcy-Weisbach and the Colebrook friction factor
+   for a round duct of diameter De (`friction.ts`); fitting = Co × Pv.
 5. **Pressure:** Pt = previous Pt − fitting − friction. Ps = Pt − Pv.
 6. **Rules:** run the checks and attach any flags.
 7. **Branches:** if a branch leaves here, walk it now, starting from this section's Pt.
@@ -192,7 +195,7 @@ Open a terminal in the `engine` folder:
 ```bash
 cd engine
 npm install          # first time only
-npm test             # run all tests; should end with "128 passed"
+npm test             # run all tests; should end with "104 passed"
 npm run test:watch   # re-runs tests every time you save a file
 npm run typecheck    # checks the TypeScript without running anything
 npm run build        # makes dist/ for the app to use
@@ -213,7 +216,8 @@ import('./dist/index.js').then(engine => {
 });"
 ```
 
-You'll get the same table as the manual's page 8.
+Q, V and Pv match the manual's page 8. Pt and Ps come out 0–1.9 Pa lower than the manual, because
+the engine uses Darcy-Colebrook friction where the manual's sheet used a curve fit (see section 10).
 
 ---
 
@@ -239,8 +243,11 @@ broken the sheet's behaviour.
 
 ## 10. Things to know (limits)
 
-- **Friction formula** is fitted to the sheet and only proven at roughness 0.15 mm
-  (galvanised steel). Other materials are a guess. See the comment in `friction.ts`.
+- **Friction is Darcy-Weisbach + Colebrook**, not the sheet's curve fit
+  (`0.109136·Q^1.9/De^5.02 × roughness`). It is valid for any roughness. On the manual's
+  example it gives 0–14% more friction than the sheet, so Pt and Ps are up to 1.9 Pa lower;
+  every take-off still passes. Air viscosity is fixed at 1.81e-5 Pa·s (about 20 °C):
+  `AIR_DYNAMIC_VISCOSITY_PA_S` in `friction.ts`.
 - **Velocity from the equivalent circle** (sheet default) overstates real speed in a
   rectangular duct by about 11%, and Pv by about 24%. Use `velocityBasis: 'trueArea'` to compare.
 - **Take-offs include branch tees.** `1.04` counts as a take-off because branch 2 leaves

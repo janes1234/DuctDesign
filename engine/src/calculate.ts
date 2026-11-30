@@ -142,7 +142,7 @@ export function calculateSystem(input: SystemInput, optionsInput: CalcOptionsInp
       const next = rows[i + 1];
       const v = velocityMs(qLps, acMm2);
       const pv = velocityPressurePa(v, globals.airDensityKgM3);
-      const rate = frictionRatePaM(qLps, deMm, globals.roughnessMm);
+      const rate = frictionRatePaM(qLps, deMm, globals.roughnessMm, globals.airDensityKgM3);
       const frictionLossPa = rate * s.lengthM;
       // 'previous' has no upstream row on the first main section, so it uses its own Pv.
       const fittingPv = options.fittingLossRow === 'previous' ? (prevPv ?? pv) : pv;
@@ -165,6 +165,7 @@ export function calculateSystem(input: SystemInput, optionsInput: CalcOptionsInp
         frictionLossPa,
         velocityPressurePa: pv,
         fittingLossPa,
+        sectionLossPa: frictionLossPa + fittingLossPa,
         totalPressurePa: pt,
         staticPressurePa: ps,
         surfaceAreaM2: surfaceAreaM2(s.widthMm, s.heightMm, s.lengthM),

@@ -1,0 +1,84 @@
+.sheet {
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+}
+
+.sheet th,
+.sheet td {
+    border-bottom: 1px solid var(--border);
+    padding: 2px 6px;
+    text-align: right;
+    white-space: nowrap;
+}
+
+.sheet th {
+    font-weight: 600;
+    vertical-align: bottom;
+}
+
+.sheet th small {
+    display: block;
+    font-weight: normal;
+    color: var(--muted);
+}
+
+.sheet .groups th {
+    text-align: center;
+    color: var(--muted);
+    border-bottom: none;
+}
+
+.sheet .branch td {
+    text-align: left;
+    font-weight: 600;
+    padding-top: 10px;
+}
+
+.sheet .id {
+    text-align: left;
+    font-family: ui-monospace, Consolas, monospace;
+}
+
+/* Calculated (read-only) cells */
+.sheet .out {
+    background: var(--out-bg);
+}
+
+/* Fittings cell: a button showing the fitting names and ΣCo */
+.sheet .fittings-cell {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 220px;
+    padding: 1px 6px;
+    text-align: left;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    background: transparent;
+    cursor: pointer;
+}
+
+.sheet .fittings-cell:hover {
+    border-color: CanvasText;
+}
+
+.sheet .fittings-cell .names {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sheet .fittings-cell .co {
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+}
+
+.sheet .fittings-cell.empty .names {
+    color: var(--muted);
+}
+
+.sheet .actions button {
+    width: 24px;
+    padding: 0;
+    margin-left: 2px;
+}

@@ -1,0 +1,13 @@
+.num {
+  width: 64px;
+  text-align: right;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 1px 4px;
+  background: transparent;
+}
+
+.num.invalid {
+  border-color: var(--bad);
+  outline-color: var(--bad);
+}

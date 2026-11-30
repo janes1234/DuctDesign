@@ -7,6 +7,8 @@ export const TYPICAL_COEFFICIENTS = {
     reducerUnder45: { co: 0.1, label: "Reducer < 45°" },
     pressureControlDamper: { co: 1.1, label: "Pressure control damper" },
     branch: { co: 0.5, label: "Branch" },
+    /** ASHRAE Fundamentals (Abushakra et al. 2001): tests range 0.87–3.27, use 2.0 for any bend. */
+    flexBend: { co: 2.0, label: "Flex duct bend" },
 } as const;
 
 export type TypicalFitting = keyof typeof TYPICAL_COEFFICIENTS;

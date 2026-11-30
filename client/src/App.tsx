@@ -1,121 +1,111 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { calculateSystem, InputError, type SystemResult } from 'duct-engine'
+import example from './examples/worked-example.json'
+import { GlobalsForm } from './components/GlobalsForm'
+import { SystemTable } from './components/SystemTable'
+import { emptySystem, parseSystem, type DuctSystem } from './model'
 import './App.css'
 
+const STORAGE_KEY = 'duct-design:system'
+
+function loadSaved(): DuctSystem {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (raw) return parseSystem(JSON.parse(raw))
+  } catch {
+    // Corrupt or old save: fall through to the example.
+  }
+  return parseSystem(example)
+}
+
 function App() {
-  const [count, setCount] = useState(0)
+  const [system, setSystem] = useState<DuctSystem>(loadSaved)
+  const fileInput = useRef<HTMLInputElement>(null)
+
+  // Autosave every change to the browser.
+  useEffect(() => localStorage.setItem(STORAGE_KEY, JSON.stringify(system)), [system])
+
+  // Recalculate whenever the input changes. Invalid input gives an error instead of results.
+  const { result, error } = useMemo((): { result: SystemResult | null; error: string | null } => {
+    try {
+      return { result: calculateSystem(system.input), error: null }
+    } catch (e) {
+      if (e instanceof InputError) return { result: null, error: e.message }
+      throw e
+    }
+  }, [system.input])
+
+  const replace = (next: DuctSystem) => {
+    if (confirm('Replace the current system? Unsaved changes will be lost.')) setSystem(next)
+  }
+
+  const save = () => {
+    const blob = new Blob([JSON.stringify(system, null, 2)], { type: 'application/json' })
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = `${system.name.replace(/[^\w\- ]+/g, '').trim() || 'duct-system'}.json`
+    a.click()
+    URL.revokeObjectURL(a.href)
+  }
+
+  const open = async (file: File) => {
+    try {
+      replace(parseSystem(JSON.parse(await file.text())))
+    } catch (e) {
+      alert(`Could not open ${file.name}: ${(e as Error).message}`)
+    }
+  }
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+    <main>
+      <header className="toolbar">
+        <input
+          className="name"
+          value={system.name}
+          onChange={(e) => setSystem({ ...system, name: e.target.value })}
+          aria-label="System name"
+        />
+        <button onClick={() => replace(emptySystem())}>New</button>
+        <button onClick={() => replace(parseSystem(example))}>Load example</button>
+        <button onClick={() => fileInput.current?.click()}>Open…</button>
+        <button onClick={save}>Save</button>
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".json,application/json"
+          hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0]
+            if (f) open(f)
+            e.target.value = ''
+          }}
+        />
+      </header>
 
-      <div className="ticks"></div>
+      <GlobalsForm
+        value={system.input.globals}
+        onChange={(globals) => setSystem({ ...system, input: { ...system.input, globals } })}
+      />
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
+      {error ? (
+        <p className="banner error">Can't calculate: {error}</p>
+      ) : result?.ok ? (
+        <p className="banner ok">All checks pass.</p>
+      ) : (
+        <div className="banner warn">
+          {result?.flags.length} check(s) failed:
           <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
+            {result?.flags.map((f, i) => (
+              <li key={i}>
+                <b>{f.sectionId}</b> {f.message}
+              </li>
+            ))}
           </ul>
         </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
+      )}
 
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
+      <SystemTable input={system.input} result={result} onChange={(input) => setSystem({ ...system, input })} />
+    </main>
   )
 }
 

@@ -111,6 +111,8 @@ export interface SectionResult {
     frictionLossPa: number;
     velocityPressurePa: number;
     fittingLossPa: number;
+    /** Sectional loss (ASHRAE Eq. 33): friction + fitting loss. Pt drops by this across the section. */
+    sectionLossPa: number;
     totalPressurePa: number;
     staticPressurePa: number;
     surfaceAreaM2: number;

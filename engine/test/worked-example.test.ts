@@ -12,17 +12,32 @@ const byId = (id: string, r = result): SectionResult => {
 };
 
 // Tolerances from the brief: values shown to 1 dp within 0.06, 2 dp within 0.006, De within 0.6 mm.
+// Only fields that don't depend on friction are compared with the manual: the manual's friction
+// (and so its Pt and Ps) comes from the sheet's curve fit, which the engine replaced with
+// Darcy-Weisbach + Colebrook. Those are checked in 'Darcy-Colebrook pressures' below.
 const TOLERANCE = {
   deMm: 0.6,
   qLps: 1e-9,
   velocityMs: 0.06,
-  frictionRatePaM: 0.06,
-  frictionLossPa: 0.006,
   fittingLossPa: 0.06,
   velocityPressurePa: 0.06,
-  staticPressurePa: 0.06,
-  totalPressurePa: 0.06,
 } as const;
+
+// Ps by Darcy-Weisbach + Colebrook (μ 1.81e-5 Pa·s). Manual (curve fit) values in comments.
+const COLEBROOK_PS: Record<string, number> = {
+  '1.01': 84.9, // 84.9
+  '1.02': 56.9, // 56.9
+  '1.03': 29.0, // 30.1
+  '1.04': 37.6, // 38.8
+  '1.05': 32.5, // 33.8
+  '1.06': 30.6, // 32.0
+  '1.07': 31.6, // 33.2
+  '1.08': 32.0, // 33.7
+  '1.09': 31.4, // 33.3
+  '2.01': 35.3, // 36.5
+  '2.02': 32.3, // 33.8
+  '2.03': 31.9, // 33.6
+};
 
 describe('manual worked example: CCL West Perimeter', () => {
   for (const row of fixture.expected.sections) {
@@ -82,9 +97,33 @@ describe('manual worked example: CCL West Perimeter', () => {
     expect(result.ok).toBe(true);
   });
 
-  it('1.03 is in band without a take-off (sheet colours it blue)', () => {
+  it('1.03 has no take-off, so its Ps of 29 Pa (below the band) raises no flag', () => {
     expect(byId('1.03').hasTakeOff).toBe(false);
-    expect(byId('1.03').psInBand).toBe(true);
+    expect(byId('1.03').psInBand).toBe(false);
+    expect(byId('1.03').flags).toEqual([]);
+  });
+});
+
+describe('Darcy-Colebrook pressures', () => {
+  for (const [id, want] of Object.entries(COLEBROOK_PS)) {
+    it(`${id} Ps = ${want}`, () => {
+      expect(Math.abs(byId(id).staticPressurePa - want)).toBeLessThanOrEqual(0.06);
+    });
+  }
+
+  it('every section: friction loss = rate x length, section loss = friction + fitting, Pt = previous Pt - fitting - friction, Ps = Pt - Pv', () => {
+    for (const b of result.branches) {
+      const rows = result.sections.filter(s => s.branchId === b.id);
+      let pt = b.parentSectionId === null ? input.globals.startTotalPressurePa : byId(b.parentSectionId).totalPressurePa;
+      for (const s of rows) {
+        const len = input.sections.find(x => x.id === s.id)!.lengthM;
+        expect(s.frictionLossPa).toBeCloseTo(s.frictionRatePaM * len, 9);
+        expect(s.sectionLossPa, s.id).toBeCloseTo(s.frictionLossPa + s.fittingLossPa, 9);
+        pt -= s.fittingLossPa + s.frictionLossPa;
+        expect(s.totalPressurePa, s.id).toBeCloseTo(pt, 9);
+        expect(s.staticPressurePa, s.id).toBeCloseTo(s.totalPressurePa - s.velocityPressurePa, 9);
+      }
+    }
   });
 });
 
@@ -103,7 +142,7 @@ describe('extra tests', () => {
   it('start Pt 100 Pa: every Ps drops by exactly 10 Pa and every take-off fails', () => {
     const low = calculateSystem({ ...input, globals: { ...input.globals, startTotalPressurePa: 100 } });
     for (const s of low.sections) expect(s.staticPressurePa).toBeCloseTo(byId(s.id).staticPressurePa - 10, 9);
-    expect(byId('1.05', low).staticPressurePa).toBeCloseTo(23.8, 1);
+    expect(byId('1.05', low).staticPressurePa).toBeCloseTo(22.5, 1);
     const takeOffs = low.sections.filter(s => s.hasTakeOff);
     expect(takeOffs.every(s => s.flags.some(f => f.check === 'takeOffStatic'))).toBe(true);
     expect(low.ok).toBe(false);

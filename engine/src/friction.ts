@@ -1,15 +1,52 @@
 /**
- * Friction rate in Pa/m, reverse-engineered from the Duct design Sheet V2:
- *   0.109136 * (Q/1000)^1.9 / (De/1000)^5.02 * roughnessMm
+ * Friction rate by Darcy-Weisbach with the Colebrook friction factor (ASHRAE Fundamentals, Duct Design).
  *
- * KNOWN LIMIT: this is an empirical fit, verified only at roughness 0.15 mm (galvanised
- * steel, the manual's worked example). The sheet multiplies by roughness linearly; whether
- * that holds for other materials is unknown. Open question 3 for Spoormaker: confirm the
- * fit or replace it with a standard method (e.g. Colebrook).
+ *   V      = Q / (π De² / 4)                              velocity in a round duct of diameter De
+ *   Re     = ρ V De / μ                                   Reynolds number
+ *   1/√f   = −2 log10( ε / (3.7 De) + 2.51 / (Re √f) )   Colebrook, solved by iteration
+ *   ΔP / L = f / De × ½ ρ V²                              Pa/m
  *
- * De is the equivalent diameter from the selected method, never the true area.
+ * De is the equivalent diameter from the selected method: a round duct of that size has the
+ * friction of the rectangular one at the same flow, so friction uses the velocity in that circle,
+ * whatever velocityBasis is set for Pv.
  */
-export function frictionRatePaM(qLps: number, deMm: number, roughnessMm: number): number {
+
+/** Dynamic viscosity of air at about 20 °C, Pa·s. */
+export const AIR_DYNAMIC_VISCOSITY_PA_S = 1.81e-5;
+
+/** Below this Reynolds number flow is laminar and f = 64 / Re. */
+const LAMINAR_RE = 2300;
+
+/**
+ * Colebrook friction factor. Starts from Swamee-Jain (within ~1 %) and iterates the
+ * fixed-point form until it changes by less than 1e-12; converges in a few steps.
+ */
+export function colebrookFrictionFactor(reynolds: number, relativeRoughness: number): number {
+  if (reynolds <= 0) return 0;
+  if (reynolds < LAMINAR_RE) return 64 / reynolds;
+  const a = relativeRoughness / 3.7;
+  let f = 0.25 / Math.log10(a + 5.74 / reynolds ** 0.9) ** 2;
+  for (let i = 0; i < 50; i++) {
+    const x = -2 * Math.log10(a + 2.51 / (reynolds * Math.sqrt(f)));
+    const next = 1 / (x * x);
+    if (Math.abs(next - f) < 1e-12) return next;
+    f = next;
+  }
+  return f;
+}
+
+/** Friction rate in Pa/m for airflow qLps in a duct of equivalent diameter deMm. */
+export function frictionRatePaM(
+  qLps: number,
+  deMm: number,
+  roughnessMm: number,
+  airDensityKgM3: number,
+  viscosityPaS: number = AIR_DYNAMIC_VISCOSITY_PA_S,
+): number {
   if (qLps <= 0) return 0;
-  return ((0.109136 * (qLps / 1000) ** 1.9) / (deMm / 1000) ** 5.02) * roughnessMm;
+  const d = deMm / 1000;
+  const v = qLps / 1000 / ((Math.PI * d * d) / 4);
+  const re = (airDensityKgM3 * v * d) / viscosityPaS;
+  const f = colebrookFrictionFactor(re, roughnessMm / deMm);
+  return (f / d) * 0.5 * airDensityKgM3 * v * v;
 }
