@@ -1,0 +1,354 @@
+{
+  "name": "CCL - West Perimeter Duct Design (Fantech Even Pressure Duct Design Manual Rev B, p.8-9)",
+  "input": {
+    "globals": {
+      "startTotalPressurePa": 110,
+      "designStaticPa": 35,
+      "toleranceTargetPa": 5,
+      "roughnessMm": 0.15,
+      "airDensityKgM3": 1.2
+    },
+    "branches": [
+      {
+        "id": 1,
+        "parentSectionId": null,
+        "branchCcb": null
+      },
+      {
+        "id": 2,
+        "parentSectionId": "1.04",
+        "branchCcb": null
+      }
+    ],
+    "sections": [
+      {
+        "id": "1.01",
+        "branchId": 1,
+        "spigotQLps": 0.0,
+        "widthMm": 700.0,
+        "heightMm": 300.0,
+        "lengthM": 0.5,
+        "co": 0.0
+      },
+      {
+        "id": "1.02",
+        "branchId": 1,
+        "spigotQLps": 0.0,
+        "widthMm": 700.0,
+        "heightMm": 300.0,
+        "lengthM": 1.0,
+        "co": 1.1
+      },
+      {
+        "id": "1.03",
+        "branchId": 1,
+        "spigotQLps": 0.0,
+        "widthMm": 700.0,
+        "heightMm": 300.0,
+        "lengthM": 23.0,
+        "co": 0.3
+      },
+      {
+        "id": "1.04",
+        "branchId": 1,
+        "spigotQLps": 0.0,
+        "widthMm": 950.0,
+        "heightMm": 300.0,
+        "lengthM": 0.5,
+        "co": 0.1
+      },
+      {
+        "id": "1.05",
+        "branchId": 1,
+        "spigotQLps": 155.0,
+        "widthMm": 600.0,
+        "heightMm": 300.0,
+        "lengthM": 5.2,
+        "co": 0.3
+      },
+      {
+        "id": "1.06",
+        "branchId": 1,
+        "spigotQLps": 150.0,
+        "widthMm": 500.0,
+        "heightMm": 300.0,
+        "lengthM": 5.4,
+        "co": 0.05
+      },
+      {
+        "id": "1.07",
+        "branchId": 1,
+        "spigotQLps": 150.0,
+        "widthMm": 450.0,
+        "heightMm": 300.0,
+        "lengthM": 5.4,
+        "co": 0.05
+      },
+      {
+        "id": "1.08",
+        "branchId": 1,
+        "spigotQLps": 150.0,
+        "widthMm": 350.0,
+        "heightMm": 300.0,
+        "lengthM": 4.2,
+        "co": 0.05
+      },
+      {
+        "id": "1.09",
+        "branchId": 1,
+        "spigotQLps": 155.0,
+        "widthMm": 200.0,
+        "heightMm": 300.0,
+        "lengthM": 3.7,
+        "co": 0.05
+      },
+      {
+        "id": "2.01",
+        "branchId": 2,
+        "spigotQLps": 150.0,
+        "widthMm": 350.0,
+        "heightMm": 300.0,
+        "lengthM": 1.5,
+        "co": 0.25
+      },
+      {
+        "id": "2.02",
+        "branchId": 2,
+        "spigotQLps": 150.0,
+        "widthMm": 250.0,
+        "heightMm": 300.0,
+        "lengthM": 5.3,
+        "co": 0.05
+      },
+      {
+        "id": "2.03",
+        "branchId": 2,
+        "spigotQLps": 150.0,
+        "widthMm": 150.0,
+        "heightMm": 300.0,
+        "lengthM": 3.6,
+        "co": 0.05
+      }
+    ]
+  },
+  "expected": {
+    "sections": [
+      {
+        "id": "1.01",
+        "deMm": 490.0,
+        "qLps": 1210.0,
+        "velocityMs": 6.4,
+        "frictionRatePaM": 0.8,
+        "frictionLossPa": 0.42,
+        "fittingLossPa": 0.0,
+        "velocityPressurePa": 24.7,
+        "staticPressurePa": 84.9,
+        "totalPressurePa": 109.6
+      },
+      {
+        "id": "1.02",
+        "deMm": 490.0,
+        "qLps": 1210.0,
+        "velocityMs": 6.4,
+        "frictionRatePaM": 0.8,
+        "frictionLossPa": 0.84,
+        "fittingLossPa": 27.1,
+        "velocityPressurePa": 24.7,
+        "staticPressurePa": 56.9,
+        "totalPressurePa": 81.6
+      },
+      {
+        "id": "1.03",
+        "deMm": 490.0,
+        "qLps": 1210.0,
+        "velocityMs": 6.4,
+        "frictionRatePaM": 0.8,
+        "frictionLossPa": 19.39,
+        "fittingLossPa": 7.4,
+        "velocityPressurePa": 24.7,
+        "staticPressurePa": 30.1,
+        "totalPressurePa": 54.8
+      },
+      {
+        "id": "1.04",
+        "deMm": 561.0,
+        "qLps": 1210.0,
+        "velocityMs": 4.9,
+        "frictionRatePaM": 0.4,
+        "frictionLossPa": 0.21,
+        "fittingLossPa": 1.4,
+        "velocityPressurePa": 14.4,
+        "staticPressurePa": 38.8,
+        "totalPressurePa": 53.1
+      },
+      {
+        "id": "1.05",
+        "deMm": 457.0,
+        "qLps": 760.0,
+        "velocityMs": 4.6,
+        "frictionRatePaM": 0.5,
+        "frictionLossPa": 2.57,
+        "fittingLossPa": 3.9,
+        "velocityPressurePa": 12.9,
+        "staticPressurePa": 33.8,
+        "totalPressurePa": 46.7
+      },
+      {
+        "id": "1.06",
+        "deMm": 420.0,
+        "qLps": 605.0,
+        "velocityMs": 4.4,
+        "frictionRatePaM": 0.5,
+        "frictionLossPa": 2.65,
+        "fittingLossPa": 0.6,
+        "velocityPressurePa": 11.4,
+        "staticPressurePa": 32.0,
+        "totalPressurePa": 43.5
+      },
+      {
+        "id": "1.07",
+        "deMm": 400.0,
+        "qLps": 455.0,
+        "velocityMs": 3.6,
+        "frictionRatePaM": 0.4,
+        "frictionLossPa": 1.98,
+        "fittingLossPa": 0.4,
+        "velocityPressurePa": 7.9,
+        "staticPressurePa": 33.2,
+        "totalPressurePa": 41.1
+      },
+      {
+        "id": "1.08",
+        "deMm": 354.0,
+        "qLps": 305.0,
+        "velocityMs": 3.1,
+        "frictionRatePaM": 0.3,
+        "frictionLossPa": 1.32,
+        "fittingLossPa": 0.3,
+        "velocityPressurePa": 5.8,
+        "staticPressurePa": 33.7,
+        "totalPressurePa": 39.5
+      },
+      {
+        "id": "1.09",
+        "deMm": 266.0,
+        "qLps": 155.0,
+        "velocityMs": 2.8,
+        "frictionRatePaM": 0.4,
+        "frictionLossPa": 1.34,
+        "fittingLossPa": 0.2,
+        "velocityPressurePa": 4.6,
+        "staticPressurePa": 33.3,
+        "totalPressurePa": 37.9
+      },
+      {
+        "id": "2.01",
+        "deMm": 354.0,
+        "qLps": 450.0,
+        "velocityMs": 4.6,
+        "frictionRatePaM": 0.7,
+        "frictionLossPa": 0.99,
+        "fittingLossPa": 3.1,
+        "velocityPressurePa": 12.5,
+        "staticPressurePa": 36.5,
+        "totalPressurePa": 49.0
+      },
+      {
+        "id": "2.02",
+        "deMm": 299.0,
+        "qLps": 300.0,
+        "velocityMs": 4.3,
+        "frictionRatePaM": 0.7,
+        "frictionLossPa": 3.77,
+        "fittingLossPa": 0.5,
+        "velocityPressurePa": 10.9,
+        "staticPressurePa": 33.8,
+        "totalPressurePa": 44.7
+      },
+      {
+        "id": "2.03",
+        "deMm": 229.0,
+        "qLps": 150.0,
+        "velocityMs": 3.7,
+        "frictionRatePaM": 0.7,
+        "frictionLossPa": 2.65,
+        "fittingLossPa": 0.4,
+        "velocityPressurePa": 8.0,
+        "staticPressurePa": 33.6,
+        "totalPressurePa": 41.7
+      }
+    ],
+    "mainRun": {
+      "ids": [
+        "1.01",
+        "1.02",
+        "1.03",
+        "1.04",
+        "1.05",
+        "1.06",
+        "1.07",
+        "1.08",
+        "1.09"
+      ],
+      "acMm2": [
+        188691,
+        188691,
+        188691,
+        247217,
+        164039,
+        138531,
+        125419,
+        98403,
+        55742
+      ],
+      "areaRatio": [
+        1.0,
+        1.0,
+        1.31,
+        0.66,
+        0.84,
+        0.91,
+        0.78,
+        0.57,
+        null
+      ],
+      "flowRatio": [
+        1.0,
+        1.0,
+        1.0,
+        0.63,
+        0.8,
+        0.75,
+        0.67,
+        0.51,
+        null
+      ],
+      "adjustedQLps": [
+        0,
+        0,
+        0,
+        450,
+        155,
+        150,
+        150,
+        150,
+        155
+      ],
+      "surfaceAreaM2": [
+        1.0,
+        2.0,
+        46.0,
+        1.3,
+        9.4,
+        8.6,
+        8.1,
+        5.5,
+        3.7
+      ]
+    },
+    "branchLengthsM": {
+      "1": 48.9,
+      "2": 10.4
+    }
+  }
+}
