@@ -491,8 +491,5 @@ Desktop.ini
 *.swp
 *.swo
 
-# Client drawings: keep local only
-spec/*.dwg
-spec/*.DWG
-spec/*.dxf
-spec/*.DXF
+# Reference material and client drawings: keep local only
+spec/
