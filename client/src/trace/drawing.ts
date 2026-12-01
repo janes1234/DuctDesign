@@ -1,6 +1,7 @@
 // What the user draws on the plan. All coordinates are world millimetres
 // (the plan file's own coordinates), so they stay valid if the plan is re-imported.
 import type { PlanRef } from './planStore'
+import { closestOnSegment } from './snap'
 
 export interface Pt {
   x: number
@@ -24,6 +25,12 @@ export interface Diffuser {
   sizeMm?: number
 }
 
+/** Pressure control damper (PCD) placed on a duct: adds its loss to the section it sits in. */
+export interface Damper {
+  id: string
+  at: Pt
+}
+
 /** Plan footprint of the AHU: length along the duct it feeds, width across it. */
 export interface AhuSize {
   lengthMm: number
@@ -35,6 +42,10 @@ export interface AhuSize {
 export const DEFAULT_DUCT = { widthMm: 400, heightMm: 300 } as const
 /** Standard 600 mm ceiling grid tile. */
 export const DEFAULT_DIFFUSER_MM = 600
+/** Rickard rule: the flexible duct from a duct to a diffuser is at most 1.5 m long. */
+export const FLEX_MAX_MM = 1500
+/** Diameter flexible duct is drawn at (plan symbol only). */
+export const FLEX_DIA_MM = 250
 /** A small packaged AHU around 1 m³/s. */
 export const DEFAULT_AHU: AhuSize = { lengthMm: 1800, widthMm: 1000 }
 
@@ -43,6 +54,7 @@ export interface Drawing {
   plan: PlanRef | null
   ducts: DuctRun[]
   diffusers: Diffuser[]
+  dampers: Damper[]
   /** Fan / AHU connection: where the main run starts. */
   ahu: Pt | null
   ahuSize: AhuSize
@@ -50,7 +62,7 @@ export interface Drawing {
   layers: Record<string, boolean>
 }
 
-export const emptyDrawing = (): Drawing => ({ plan: null, ducts: [], diffusers: [], ahu: null, ahuSize: { ...DEFAULT_AHU }, layers: {} })
+export const emptyDrawing = (): Drawing => ({ plan: null, ducts: [], diffusers: [], dampers: [], ahu: null, ahuSize: { ...DEFAULT_AHU }, layers: {} })
 
 let seq = 0
 /** Short unique id; time-based prefix keeps ids unique across sessions. */
@@ -79,13 +91,14 @@ export function parseDrawing(json: unknown): Drawing {
   const diffusers = Array.isArray(d.diffusers)
     ? d.diffusers.filter((f) => typeof f?.id === 'string' && isPt(f.at) && Number.isFinite(f.qLps))
     : []
+  const dampers = Array.isArray(d.dampers) ? d.dampers.filter((f) => typeof f?.id === 'string' && isPt(f.at)) : []
   const layers: Record<string, boolean> = {}
   if (d.layers && typeof d.layers === 'object') {
     for (const [k, v] of Object.entries(d.layers)) if (typeof v === 'boolean') layers[k] = v
   }
   const sz = d.ahuSize
   const ahuSize = sz && sz.lengthMm > 0 && sz.widthMm > 0 ? { lengthMm: sz.lengthMm, widthMm: sz.widthMm } : { ...DEFAULT_AHU }
-  return { plan, ducts, diffusers, ahu: isPt(d.ahu) ? d.ahu : null, ahuSize, layers }
+  return { plan, ducts, diffusers, dampers, ahu: isPt(d.ahu) ? d.ahu : null, ahuSize, layers }
 }
 
 /** Width and height a run is drawn and sized with before the Sheet takes over. */
@@ -97,7 +110,8 @@ export const runSize = (r: DuctRun) => ({ widthMm: r.widthMm ?? DEFAULT_DUCT.wid
  */
 export function ahuCorners(d: Drawing): Pt[] | null {
   if (!d.ahu) return null
-  const { x, y } = d.ahu
+  // Drawn on the duct end it connects to (see ahuSnap), so it always sits on its duct.
+  const { x, y } = ahuSnap(d, d.ahu) ?? d.ahu
   const { lengthMm: L, widthMm: W } = d.ahuSize
   let dir = { x: 1, y: 0 }
   let back = L / 2
@@ -121,4 +135,104 @@ export function ahuCorners(d: Drawing): Pt[] | null {
     { x: bx - nx, y: by - ny },
     { x: ax - nx, y: ay - ny },
   ]
+}
+
+/**
+ * Where a diffuser at `at` taps the nearest duct centreline, and how long the
+ * flexible duct to it is (straight line, mm). `connected` is false past FLEX_MAX_MM.
+ * Derived, not stored: the flex follows when either end moves. Null with no ducts.
+ */
+export function flexTap(d: Drawing, at: Pt): { tap: Pt; lengthMm: number; connected: boolean } | null {
+  let best: { x: number; y: number; d2: number } | null = null
+  for (const r of d.ducts) {
+    for (let i = 0; i + 1 < r.points.length; i++) {
+      const a = r.points[i], b = r.points[i + 1]
+      const c = closestOnSegment(at.x, at.y, a.x, a.y, b.x, b.y)
+      if (!best || c.d2 < best.d2) best = c
+    }
+  }
+  if (!best) return null
+  const lengthMm = Math.sqrt(best.d2)
+  return { tap: { x: best.x, y: best.y }, lengthMm, connected: lengthMm <= FLEX_MAX_MM }
+}
+
+/** Shortest distance between segments a-b and c-d (mm). */
+function segDist(a: Pt, b: Pt, c: Pt, d: Pt): number {
+  const cr = (o: Pt, p: Pt, q: Pt) => (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x)
+  const d1 = cr(c, d, a), d2 = cr(c, d, b), d3 = cr(a, b, c), d4 = cr(a, b, d)
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return 0
+  const pd = (p: Pt, s: Pt, e: Pt) => {
+    const dx = e.x - s.x, dy = e.y - s.y
+    const l2 = dx * dx + dy * dy
+    const t = l2 ? Math.max(0, Math.min(1, ((p.x - s.x) * dx + (p.y - s.y) * dy) / l2)) : 0
+    return Math.hypot(s.x + t * dx - p.x, s.y + t * dy - p.y)
+  }
+  return Math.min(pd(a, c, d), pd(b, c, d), pd(c, a, b), pd(d, a, b))
+}
+
+/** Whether p lies on a polyline's centreline (within 5 mm). */
+function onRun(p: Pt, pts: Pt[]): boolean {
+  for (let i = 0; i + 1 < pts.length; i++) if (segDist(p, p, pts[i], pts[i + 1]) <= 5) return true
+  return false
+}
+
+/**
+ * Whether a new duct segment a-b would run over or across a duct already drawn, like
+ * a snake that may not cross itself. `own` is the run being drawn (its points so far,
+ * ending at a); `skipId` is its id in the drawing. Where the segment starts or ends on
+ * a duct (a joint or a tee), the first stretch is let off, so a turn of 30° or more and
+ * a branch off a side are fine; doubling back or running along a duct is not.
+ */
+export function segmentBlocked(drawing: Drawing, own: Pt[], skipId: string | null, a: Pt, b: Pt, widthMm: number = DEFAULT_DUCT.widthMm): boolean {
+  const len = Math.hypot(b.x - a.x, b.y - a.y)
+  if (len < 1) return false
+  const ux = (b.x - a.x) / len, uy = (b.y - a.y) / len
+  const runs = [...drawing.ducts.filter((r) => r.id !== skipId).map((r) => ({ pts: r.points, w: runSize(r).widthMm })), { pts: own, w: widthMm }]
+  return runs.some(({ pts, w }) => {
+    if (pts.length < 2) return false
+    const clear = ((widthMm + w) / 2) * 0.9
+    const from = onRun(a, pts) ? 2 * clear : 0
+    const to = len - (onRun(b, pts) ? 2 * clear : 0)
+    if (to <= from) return false
+    const s = { x: a.x + ux * from, y: a.y + uy * from }, e = { x: a.x + ux * to, y: a.y + uy * to }
+    for (let i = 0; i + 1 < pts.length; i++) if (segDist(s, e, pts[i], pts[i + 1]) < clear) return true
+    return false
+  })
+}
+
+/** How far (mm) the AHU reaches for a duct end to connect to. */
+export const AHU_REACH_MM = 2000
+
+/** The duct end nearest p within reach: where an AHU put down at p connects. */
+export function ahuSnap(d: Drawing, p: Pt, reach = AHU_REACH_MM): Pt | null {
+  let best: Pt | null = null
+  let bestD = reach
+  for (const r of d.ducts) {
+    for (const q of [r.points[0], r.points[r.points.length - 1]]) {
+      const dist = Math.hypot(q.x - p.x, q.y - p.y)
+      if (dist <= bestD) {
+        bestD = dist
+        best = q
+      }
+    }
+  }
+  return best
+}
+
+/**
+ * After ducts move: an AHU that sat on a duct end stays on it. `before` is the drawing
+ * before the move; the AHU follows the end it was on, wherever that end went.
+ */
+export function keepAhuOn(before: Drawing, after: Drawing): Drawing {
+  const a = before.ahu
+  if (!a) return after
+  for (const r of before.ducts) {
+    const k = [0, r.points.length - 1].find((i) => Math.hypot(r.points[i].x - a.x, r.points[i].y - a.y) <= 5)
+    if (k === undefined) continue
+    const moved = after.ducts.find((m) => m.id === r.id)
+    const to = moved && moved.points.length === r.points.length ? moved.points[k] : null
+    if (to && (to.x !== a.x || to.y !== a.y)) return { ...after, ahu: { ...to } }
+    return after
+  }
+  return after
 }

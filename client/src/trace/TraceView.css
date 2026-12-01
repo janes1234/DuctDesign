@@ -6,20 +6,40 @@
   height: 100%;
 }
 
-/* Tool rail */
+/* Tool rail: stops above the status bar, which runs the full width. */
 .rail {
-  grid-row: 1 / 3;
+  grid-row: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--s1);
-  padding: var(--s2) 0;
+  gap: 6px;
+  padding: 0 0 var(--s2);
   background: var(--surface);
   border-right: 1px solid var(--rule);
 }
 
 .rail-gap {
   flex: 1;
+}
+
+/* Head and foot rows: the toggle above the tools, zoom-to-fit below, each set off by a rule. */
+.rail-head {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 44px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.rail-foot {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  padding-top: var(--s2);
+  border-top: 1px solid var(--hairline);
 }
 
 /* Tools switch instantly: used hundreds of times a day, by key as often as by click. */
@@ -260,9 +280,29 @@
   white-space: nowrap;
 }
 
+/* Auto mode: worked-out values read like the Sheet's locked cells. */
+.side .locked {
+  display: flex;
+  align-items: center;
+  height: var(--row);
+  padding: 0 var(--s1);
+  color: var(--ink-muted);
+}
+
+.side .fittings-auto {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s2);
+  margin: 0 0 var(--s3);
+  padding: var(--s1) var(--s2);
+  border: 1px dashed var(--hairline);
+  border-radius: var(--r-sm);
+  color: var(--ink-muted);
+}
+
 /* Status bar, like AutoCAD's: hint on the left, coordinates and modes on the right */
 .statusbar {
-  grid-column: 2 / 4;
+  grid-column: 1 / 4;
   display: flex;
   align-items: center;
   gap: var(--s2);
@@ -356,19 +396,15 @@
 .rail-panel {
   position: absolute;
   top: 0;
-  /* Stops at the status bar, so its hint stays readable. */
-  bottom: 28px;
-  border-bottom: 1px solid var(--rule);
+  bottom: 0;
   left: 0;
   width: 264px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: var(--s2);
   background: var(--surface);
   border-right: 1px solid var(--rule);
   box-shadow: var(--shadow-float);
-  overflow-y: auto;
+  overflow: hidden;
   /* Occasional: slides in from the rail it grows out of. Exit faster than enter. */
   opacity: 0;
   transform: translateX(-12px);
@@ -390,17 +426,30 @@
 }
 
 .rail-panel header {
+  flex: none;
   display: flex;
   align-items: center;
-  /* Same height as the toggle, text starting just right of it. */
-  height: 32px;
-  margin-bottom: var(--s1);
-  padding-left: 40px;
+  /* Same row as the rail's head: the toggle sits over its left end, the text starts
+     where the rail ends, and the rule under it lines up with the rail's. */
+  height: 44px;
+  padding-left: 44px;
+  border-bottom: 1px solid var(--hairline);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ink-muted);
+}
+
+/* The only part of the panel that scrolls, so nothing slides under the toggle. */
+.rail-list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--s2);
+  overflow-y: auto;
 }
 
 .tool-row {
@@ -467,8 +516,9 @@
 }
 
 .rail-help {
-  margin: auto 0 0;
-  padding: var(--s2);
+  flex: none;
+  margin: 0;
+  padding: var(--s2) var(--s3);
   font-size: 11px;
   line-height: 1.6;
   color: var(--ink-muted);
@@ -498,15 +548,82 @@
   transform: rotate(180deg);
 }
 
-.rail-divider {
-  width: 20px;
-  height: 1px;
-  margin: 2px 0;
-  background: var(--hairline);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .rail-toggle svg {
     transition: none;
+  }
+}
+
+/* Right-click menu: at the cursor, inside the canvas. Same look as the app menu. */
+.context-menu {
+  position: absolute;
+  z-index: 40;
+  min-width: 220px;
+  padding: var(--s1);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-float);
+  transform-origin: top left;
+  animation: context-pop var(--t-pop) var(--ease-out);
+}
+
+@keyframes context-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+.context-menu [role='menuitem'] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s4);
+  width: 100%;
+  height: 30px;
+  padding: 0 var(--s2);
+  border: none;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 400;
+  text-align: left;
+  transition: none;
+}
+
+.context-menu [role='menuitem']:active {
+  transform: none;
+}
+
+.context-menu [role='menuitem']:focus-visible {
+  outline: none;
+  background: var(--sunk);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .context-menu [role='menuitem']:not(:disabled):hover {
+    background: var(--sunk);
+  }
+}
+
+.context-menu [role='menuitem']:disabled {
+  color: var(--ink-muted);
+  opacity: 0.55;
+}
+
+.context-menu [role='menuitem'].danger {
+  color: var(--redline);
+}
+
+.context-menu kbd {
+  font: 11px var(--font-mono);
+  color: var(--ink-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .context-menu {
+    animation: none;
   }
 }

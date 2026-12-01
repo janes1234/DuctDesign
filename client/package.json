@@ -7,11 +7,12 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
+    "test": "vitest run",
     "preview": "vite preview",
     "build:engine": "npm --prefix ../engine run build",
     "predev": "npm run build:engine",
     "prebuild": "npm run build:engine",
-    "deploy": "npm --prefix ../engine test && npm run lint && npm run build && git push origin main"
+    "deploy": "npm --prefix ../engine test && npm run build:engine && npm test && npm run lint && npm run build && git push origin main"
   },
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^5.3.0",
@@ -27,6 +28,7 @@
     "@vitejs/plugin-react": "^6.1.2",
     "oxlint": "^1.90.0",
     "typescript": "~7.0.2",
-    "vite": "^8.3.6"
+    "vite": "^8.3.6",
+    "vitest": "^5.1.2"
   }
 }

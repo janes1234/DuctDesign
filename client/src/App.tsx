@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { calculateSystem, InputError, type SystemResult } from 'duct-engine'
-import { GlobalsForm } from './components/GlobalsForm'
+import { GlobalsPanel } from './components/GlobalsPanel'
 import { SystemTable } from './components/SystemTable'
 import { TraceView } from './trace/TraceView'
 import { buildNetwork } from './trace/network'
 import type { Drawing } from './trace/drawing'
 import { AppMenu, type Theme } from './components/AppMenu'
-import { emptySystem, parseSystem, type DuctSystem } from './model'
+import { emptySystem, parseSystem, type DesignMode, type DuctSystem } from './model'
+import { autoSize } from './autosize'
 import './App.css'
 
 const STORAGE_KEY = 'duct-design:system'
@@ -23,6 +24,28 @@ function loadSaved(): DuctSystem {
     // Corrupt or old save: start empty.
   }
   return emptySystem()
+}
+
+/** Rebuilds the Sheet from the drawing when linked; Auto mode also sizes it. */
+function derive(s: DuctSystem): DuctSystem {
+  if (!s.linked) return s
+  const net = buildNetwork(s.drawing, s.input, s.mode)
+  // A drawing that can't be built (e.g. AHU deleted) keeps the last good sections.
+  if (!net.input) return s
+  // Auto: widths are carried over here and re-sized once the drawing settles (see App).
+  return { ...s, input: net.input }
+}
+
+/** A Sheet nobody has typed into: the one blank section a new system starts with. */
+function untouched(s: DuctSystem): boolean {
+  const [only, ...rest] = s.input.sections
+  return !rest.length && (!only || (!only.source && only.spigotQLps === 0 && only.fittings.length === 0))
+}
+
+/** Auto mode links the Sheet to the drawing by itself once it builds, unless the Sheet holds typed sections. */
+function autoLink(s: DuctSystem): DuctSystem {
+  if (s.mode !== 'auto' || s.linked || !untouched(s)) return s
+  return buildNetwork(s.drawing, s.input, 'auto').input ? { ...s, linked: true } : s
 }
 
 function App() {
@@ -56,8 +79,12 @@ function App() {
     }
   }, [system.input])
 
+  /** Bumped when another system is opened, so Trace fits the view to it. */
+  const [opened, setOpened] = useState(0)
   const replace = (next: DuctSystem) => {
-    if (confirm('Replace the current system? Unsaved changes will be lost.')) setSystem(next)
+    if (!confirm('Replace the current system? Unsaved changes will be lost.')) return
+    setSystem(next)
+    setOpened((n) => n + 1)
   }
 
   const save = () => {
@@ -99,22 +126,57 @@ function App() {
   }, [])
 
   // The drawing turned into branches and sections. Cheap enough to run on every change.
-  const network = useMemo(() => buildNetwork(system.drawing, system.input), [system.drawing, system.input])
+  const network = useMemo(() => buildNetwork(system.drawing, system.input, system.mode), [system.drawing, system.input, system.mode])
 
   /** Drawing edits from Trace; when linked, the Sheet's sections follow immediately. */
-  const changeDrawing = (drawing: Drawing) =>
+  const changeDrawing = (drawing: Drawing) => setSystem((s) => derive(autoLink({ ...s, drawing })))
+
+  // Auto mode sizing. A big floor takes tens of ms, too slow for every pointer move,
+  // so it runs once the drawing, globals or mode have settled.
+  const [autoNote, setAutoNote] = useState<string | null>(null)
+  const latest = useRef(system)
+  useEffect(() => {
+    latest.current = system
+  })
+  useEffect(() => {
+    if (!system.linked || system.mode !== 'auto') return
+    const t = setTimeout(() => {
+      const before = latest.current
+      const net = buildNetwork(before.drawing, before.input, 'auto')
+      const sized = autoSize(net.input ?? before.input)
+      setAutoNote(sized.note)
+      // Skipped if the sections changed meanwhile: that change schedules its own sizing.
+      setSystem((s) => (s.input === before.input && s.mode === 'auto' ? { ...s, input: sized.input } : s))
+    }, 120)
+    return () => clearTimeout(t)
+  }, [system.drawing, system.input.globals, system.mode, system.linked])
+
+  /** Auto: a section's height is set on the duct runs it lies on, and the widths re-size. */
+  const setHeight = (sectionId: string, heightMm: number | null) =>
     setSystem((s) => {
-      if (!s.linked) return { ...s, drawing }
-      const net = buildNetwork(drawing, s.input)
-      // A drawing that can't be built (e.g. AHU deleted) keeps the last good sections.
-      return net.input ? { ...s, drawing, input: net.input } : { ...s, drawing }
+      const runIds = new Set(s.input.sections.find((x) => x.id === sectionId)?.source?.runIds ?? [])
+      const drawing = { ...s.drawing, ducts: s.drawing.ducts.map((r) => (runIds.has(r.id) ? { ...r, heightMm } : r)) }
+      return derive({ ...s, drawing })
     })
+
+  const setGlobals = (globals: DuctSystem['input']['globals']) =>
+    setSystem((s) => {
+      const next = { ...s, input: { ...s.input, globals } }
+      return s.mode === 'auto' ? derive(next) : next
+    })
+
+  const setMode = (mode: DesignMode) => {
+    if (mode === system.mode) return
+    if (mode === 'auto' && system.linked && !confirm('Switch to Auto? Widths and fittings will be worked out from the drawing, replacing the ones set by hand.')) return
+    // Custom keeps everything as it is, ready to edit.
+    setSystem((s) => (mode === 'auto' ? derive(autoLink({ ...s, mode })) : { ...s, mode }))
+  }
 
   /** First link: the Sheet's sections are replaced by the traced network. */
   const link = () => {
     const manual = system.input.sections.filter((s) => !s.source).length
     if (manual && !confirm(`Replace the Sheet's ${manual} section${manual > 1 ? 's' : ''} with the ${network.stats.sections} traced on the plan?`)) return
-    if (network.input) setSystem((s) => ({ ...s, linked: true, input: network.input! }))
+    if (network.input) setSystem((s) => derive({ ...s, linked: true }))
   }
 
   /** Keeps the current sections but stops following the drawing. */
@@ -176,17 +238,18 @@ function App() {
           onLink={link}
           selectedSection={selectedSection}
           onSelectSection={setSelectedSection}
+          mode={system.mode}
+          onSetHeight={setHeight}
+          fitKey={opened}
         />
       </div>
       <div className="view sheet" hidden={tab !== 'sheet'}>
-        <GlobalsForm
-          value={system.input.globals}
-          onChange={(globals) => setSystem({ ...system, input: { ...system.input, globals } })}
-        />
 
         {system.linked && (
           <p className="banner linked">
-            Sections come from the Trace drawing: change routes, lengths and diffusers there; sizes and fittings here.
+            {system.mode === 'auto'
+              ? 'Auto: sections, widths and fittings come from the Trace drawing. Heights are yours; switch to Custom to set the rest by hand.'
+              : 'Sections come from the Trace drawing: change routes, lengths and diffusers there; sizes and fittings here.'}
             {network.errors.length > 0 && <span className="bad"> The drawing has a problem: {network.errors[0]}</span>}
             <button onClick={unlink}>Unlink</button>
           </p>
@@ -216,8 +279,11 @@ function App() {
           selectedId={selectedSection}
           onSelect={setSelectedSection}
           onChange={(input) => setSystem({ ...system, input })}
+          auto={system.linked && system.mode === 'auto'}
+          onSetHeight={setHeight}
         />
       </div>
+      <GlobalsPanel value={system.input.globals} onChange={setGlobals} mode={system.mode} onMode={setMode} tab={tab} note={system.linked && system.mode === 'auto' ? autoNote : null} />
     </div>
   )
 }

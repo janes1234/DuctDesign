@@ -11,7 +11,8 @@ export interface PlanRef {
 }
 
 export const planRef = (f: File): PlanRef => ({ name: f.name, size: f.size, lastModified: f.lastModified })
-const key = (r: PlanRef) => `${r.name}|${r.size}|${r.lastModified}`
+export const planKey = (r: PlanRef) => `${r.name}|${r.size}|${r.lastModified}`
+const key = planKey
 
 const DB = 'duct-design-plans'
 const STORE = 'plans'

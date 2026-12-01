@@ -24,6 +24,9 @@ interface Props {
   /** Section highlighted in both tabs. */
   selectedId?: string | null
   onSelect?: (id: string | null) => void
+  /** Auto mode: widths and fittings are worked out; the height edits the duct runs (onSetHeight). */
+  auto?: boolean
+  onSetHeight?: (sectionId: string, heightMm: number | null) => void
 }
 
 const n = (v: number | undefined, d = 1) => (v === undefined ? '' : v.toFixed(d))
@@ -32,7 +35,7 @@ const n = (v: number | undefined, d = 1) => (v === undefined ? '' : v.toFixed(d)
 const fittingSummary = (s: EditorSection) =>
   s.fittings.map((f) => (f.count > 1 ? `${f.name || 'Custom'} ×${f.count}` : f.name || 'Custom')).join(', ')
 
-export function SystemTable({ input, result, onChange, linked = false, selectedId = null, onSelect }: Props) {
+export function SystemTable({ input, result, onChange, linked = false, selectedId = null, onSelect, auto = false, onSetHeight }: Props) {
   const resultById = new Map(result?.sections.map((r) => [r.id, r]))
   const flagsOf = (id: string) => new Set<CheckId>(result?.flags.filter((f) => f.sectionId === id).map((f) => f.check))
   const set = (id: string, patch: Parameters<typeof updateSection>[2]) => onChange(updateSection(input, id, patch))
@@ -94,20 +97,38 @@ export function SystemTable({ input, result, onChange, linked = false, selectedI
                   <td className={linked ? 'locked' : undefined} title={linked ? 'Set by the diffusers in Trace' : undefined}>
                     {linked ? n(s.spigotQLps, 0) : <NumberInput value={s.spigotQLps} min={0} onChange={(v) => set(s.id, { spigotQLps: v ?? 0 })} />}
                   </td>
-                  <td><NumberInput value={s.widthMm} min={0} onChange={(v) => set(s.id, { widthMm: v ?? 0 })} /></td>
-                  <td><NumberInput value={s.heightMm} min={0} allowNull onChange={(v) => set(s.id, { heightMm: v })} /></td>
+                  {auto ? (
+                    <td className="locked" title="Auto: sized to put every take-off in band">{s.widthMm}</td>
+                  ) : (
+                    <td><NumberInput value={s.widthMm} min={0} onChange={(v) => set(s.id, { widthMm: v ?? 0 })} /></td>
+                  )}
+                  <td>
+                    <NumberInput
+                      value={s.heightMm}
+                      min={0}
+                      allowNull
+                      onChange={(v) => (auto && onSetHeight ? onSetHeight(s.id, v) : set(s.id, { heightMm: v }))}
+                    />
+                  </td>
                   <td className={linked ? 'locked' : undefined} title={linked ? 'Measured from the drawing in Trace' : undefined}>
                     {linked ? n(s.lengthM, 2) : <NumberInput value={s.lengthM} min={0} onChange={(v) => set(s.id, { lengthM: v ?? 0 })} />}
                   </td>
-                  <td>
-                    <button
-                      className={`fittings-cell ${s.fittings.length ? '' : 'empty'}`}
-                      title={s.fittings.length ? `${fittingSummary(s)} (click to edit)` : 'Add fittings'}
-                      onClick={() => setEditing(s.id)}
-                    >
-                      <span className="names">{s.fittings.length ? fittingSummary(s) : '+ Add'}</span>
-                      <span className="co">{s.co || ''}</span>
-                    </button>
+                  <td className={auto ? 'locked' : undefined}>
+                    {auto ? (
+                      <span className="fittings-cell" title={`Auto: ${fittingSummary(s) || 'no fittings'}`}>
+                        <span className="names">{fittingSummary(s)}</span>
+                        <span className="co">{s.co || ''}</span>
+                      </span>
+                    ) : (
+                      <button
+                        className={`fittings-cell ${s.fittings.length ? '' : 'empty'}`}
+                        title={s.fittings.length ? `${fittingSummary(s)} (click to edit)` : 'Add fittings'}
+                        onClick={() => setEditing(s.id)}
+                      >
+                        <span className="names">{s.fittings.length ? fittingSummary(s) : '+ Add'}</span>
+                        <span className="co">{s.co || ''}</span>
+                      </button>
+                    )}
                   </td>
                   <td className="out">{n(r?.qLps, 0)}</td>
                   <td className="out">{n(r?.deMm, 0)}</td>

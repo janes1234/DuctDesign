@@ -32,7 +32,14 @@ export interface DuctSystem {
   drawing: Drawing
   /** True when the sheet's sections are built from the drawing. */
   linked: boolean
+  /**
+   * auto: sizes and fittings are worked out from the drawing on every change.
+   * custom: the engineer sets them; new sections start from the auto proposal.
+   */
+  mode: DesignMode
 }
+
+export type DesignMode = 'auto' | 'custom'
 
 /** The fittings offered as quick-add buttons. */
 export const FITTING_CATALOGUE: readonly { name: string; co: number }[] = Object.values(TYPICAL_COEFFICIENTS).map(
@@ -68,6 +75,7 @@ export function emptySystem(): DuctSystem {
     name: 'New system',
     drawing: emptyDrawing(),
     linked: false,
+    mode: 'auto',
     input: renumber({
       globals: { ...DEFAULT_GLOBALS },
       branches: [{ id: 1, parentSectionId: null, branchCcb: null }],
@@ -180,7 +188,7 @@ const isFitting = (f: unknown): f is Fitting => {
 
 /** Loose check that a parsed JSON file looks like a saved system; fills in fittings for old files. */
 export function parseSystem(json: unknown): DuctSystem {
-  const o = json as { name?: unknown; input?: Partial<SystemInput>; drawing?: unknown; linked?: unknown }
+  const o = json as { name?: unknown; input?: Partial<SystemInput>; drawing?: unknown; linked?: unknown; mode?: unknown }
   const inp = o?.input
   if (!inp || typeof inp !== 'object' || !inp.globals || !Array.isArray(inp.branches) || !Array.isArray(inp.sections)) {
     throw new Error('Not a duct system file (expected name and input with globals, branches, sections).')
@@ -196,6 +204,8 @@ export function parseSystem(json: unknown): DuctSystem {
     name: typeof o.name === 'string' ? o.name : 'Untitled',
     drawing: parseDrawing(o.drawing),
     linked: o.linked === true,
+    // Files saved before modes existed were edited by hand: keep them custom.
+    mode: o.mode === 'auto' ? 'auto' : 'custom',
     input: renumber({ globals: inp.globals, branches: inp.branches, sections }),
   }
 }

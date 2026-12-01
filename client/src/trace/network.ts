@@ -10,13 +10,20 @@
 //   any branch leave at the END of the section, as the engine expects. A section
 //   also ends where one drawn run ends and the next begins (a size change):
 //   the engineer breaks the run there on purpose.
-// - Lengths come from the drawing. Bends (turns over 20°) inside a section are
-//   proposed as Bend fittings; sizes and fittings the engineer set are kept
-//   across rebuilds by matching sections on their end points, then position.
+// - Lengths come from the drawing. Fittings come from the geometry (manual p.7
+//   typical coefficients): a Bend for every turn over 20°, including the turn
+//   into a section at a joint; at a tee the leg that turns off a straight-through
+//   main is a Y branch (provisional), and when no leg goes straight (a split) it is a Y: each leg
+//   gets a Y split (a provisional coefficient, see duct-engine); a PCD where a damper is placed; a Reducer where the size changes
+//   on a straight joint (see fittings.ts).
+// - Auto mode: all of that is regenerated on every build. Custom mode: sizes and
+//   fittings the engineer set are kept across rebuilds by matching sections on
+//   their end points, then position; only new sections get the proposal.
 import type { Branch } from 'duct-engine'
-import type { EditorInput, EditorSection, Fitting } from '../model'
+import type { DesignMode, EditorInput, EditorSection, Fitting } from '../model'
 import { totalCo } from '../model'
-import { DEFAULT_DUCT, runSize, type Drawing, type Pt } from './drawing'
+import { fitting, mergeFitting, withReducers } from '../fittings'
+import { DEFAULT_DUCT, FLEX_MAX_MM, ahuSnap, runSize, type Drawing, type Pt } from './drawing'
 import { closestOnSegment } from './snap'
 
 /** Where a section came from on the drawing. Saved with the section. */
@@ -29,6 +36,10 @@ export interface SectionSource {
   runIds: string[]
   /** Diffusers at the end of the section. */
   diffuserIds: string[]
+  /** Dampers (PCD) in the section, as last built. */
+  damperIds?: string[]
+  /** Section this one carries straight on from (not through a tee): a size change between them is a reducer. */
+  after?: string | null
 }
 
 export interface NetworkResult {
@@ -40,7 +51,7 @@ export interface NetworkResult {
 }
 
 const TOL = 5 // mm: points closer than this are the same point
-const ATTACH = 600 // mm: a diffuser or the AHU must be this close to a duct
+const ATTACH = 600 // mm: a damper must be this close to a duct (diffusers: FLEX_MAX_MM of flex)
 const BEND_DEG = 20
 
 interface Node {
@@ -64,7 +75,7 @@ const keyOf = (pts: Pt[]) => {
   return `${r10(a.x)},${r10(a.y)}>${r10(b.x)},${r10(b.y)}`
 }
 
-export function buildNetwork(drawing: Drawing, prev: EditorInput): NetworkResult {
+export function buildNetwork(drawing: Drawing, prev: EditorInput, mode: DesignMode = 'custom'): NetworkResult {
   const errors: string[] = []
   const warnings: string[] = []
   const empty = (): NetworkResult => ({ input: null, errors, warnings, stats: { sections: 0, branches: 0, diffusers: 0, totalLps: 0 } })
@@ -116,12 +127,13 @@ export function buildNetwork(drawing: Drawing, prev: EditorInput): NetworkResult
     }
   }
 
-  // Diffusers and the AHU attach to the nearest duct.
+  // Diffusers attach to the nearest duct through up to FLEX_MAX_MM of flexible duct
+  // (the tap on the duct is the node); the AHU attaches to the nearest duct end.
   const attached: { at: Pt; q: number; id: string }[] = []
   let loose = 0
   for (const d of drawing.diffusers) {
     const n = nearest(d.at)
-    if (!n || n.d2 > ATTACH * ATTACH) {
+    if (!n || n.d2 > FLEX_MAX_MM * FLEX_MAX_MM) {
       loose++
       continue
     }
@@ -129,12 +141,13 @@ export function buildNetwork(drawing: Drawing, prev: EditorInput): NetworkResult
     attached.push({ at: { x: n.x, y: n.y }, q: d.qLps, id: d.id })
   }
   if (loose) warnings.push(`${loose} diffuser${loose > 1 ? 's are' : ' is'} not on a duct and ${loose > 1 ? 'were' : 'was'} left out.`)
-  const ahuHit = nearest(drawing.ahu)
-  if (!ahuHit || ahuHit.d2 > ATTACH * ATTACH) {
-    const away = ahuHit ? ` (the nearest duct is ${(Math.sqrt(ahuHit.d2) / 1000).toFixed(2)} m away)` : ''
-    errors.push(`The AHU is not on a duct${away}. Move it onto the end of the main run.`)
+  // The AHU connects to the nearest duct end within reach (placing it snaps it there too).
+  const ahuEnd = ahuSnap(drawing, drawing.ahu)
+  if (!ahuEnd) {
+    errors.push('Put the AHU at the start of the main run: it connects to the nearest duct end.')
     return empty()
   }
+  const ahuHit = nearest(ahuEnd)!
   splitAt(ahuHit.si, ahuHit.t)
 
   // ---- graph --------------------------------------------------------------
@@ -224,7 +237,11 @@ export function buildNetwork(drawing: Drawing, prev: EditorInput): NetworkResult
 
   const branches: Branch[] = []
   const sections: EditorSection[] = []
-  const queue: { id: number; node: number; edge: number; parent: string | null }[] = [{ id: 1, node: root, edge: nodes[root].edges[0], parent: null }]
+  /** start: fittings at the start of the leg (the turn into it); after: the section it carries straight on from. */
+  type Leg = { id: number; node: number; edge: number; parent: string | null; start: Fitting[]; after: string | null }
+  const queue: Leg[] = [{ id: 1, node: root, edge: nodes[root].edges[0], parent: null, start: [], after: null }]
+  const angle = (a: { x: number; y: number }, b: { x: number; y: number }) => (Math.acos(Math.max(-1, Math.min(1, a.x * b.x + a.y * b.y))) * 180) / Math.PI
+  const fresh = new Set<string>()
   let nextBranch = 2
   let stubs = 0
   const dirOf = (from: number, to: number) => {
@@ -243,12 +260,14 @@ export function buildNetwork(drawing: Drawing, prev: EditorInput): NetworkResult
     let bends = 0
     let runIds = new Set<string>()
     let prevDir: { x: number; y: number } | null = null
+    let startFits = br.start
+    let after = br.after
     let index = 0
     let lastSize: { widthMm: number; heightMm: number | null } | null = null
     for (;;) {
       const nxt = other(ei, cur)
       const dir = dirOf(cur, nxt)
-      if (prevDir && (Math.acos(Math.max(-1, Math.min(1, prevDir.x * dir.x + prevDir.y * dir.y))) * 180) / Math.PI > BEND_DEG) bends++
+      if (prevDir && angle(prevDir, dir) > BEND_DEG) bends++
       prevDir = dir
       len += edges[ei].len
       runIds.add(edges[ei].runId)
@@ -265,16 +284,21 @@ export function buildNetwork(drawing: Drawing, prev: EditorInput): NetworkResult
         const id = sectionId(br.id, index)
         const key = keyOf(pts)
         const match = prevByKey.get(key) ?? prevById.get(id)
+        if (!match) fresh.add(id)
         // Size: what the engineer set on this section before, else the size set on its run in
         // Trace, else carried on from upstream, else the default.
         const run = runById.get([...runIds][0])
+        // Auto: the width is the sizer's job; the height is the run's (the ceiling void sets it).
         const size: { widthMm: number; heightMm: number | null } =
+          (mode === 'auto' ? { widthMm: match?.widthMm ?? DEFAULT_DUCT.widthMm, heightMm: run ? runSize(run).heightMm : DEFAULT_DUCT.heightMm } : null) ??
           match ??
           (run && run.widthMm !== undefined ? runSize(run) : null) ??
           lastSize ??
           (br.parent ? sections.find((s) => s.id === br.parent) : undefined) ??
           DEFAULT_DUCT
-        const fittings: Fitting[] = match ? match.fittings : bends ? [{ name: 'Bend', co: 0.3, count: bends }] : []
+        let auto: Fitting[] = startFits
+        if (bends) auto = mergeFitting(auto, fitting('bend', bends))
+        const fittings: Fitting[] = match && mode === 'custom' ? match.fittings : auto
         sections.push({
           id,
           branchId: br.id,
@@ -284,7 +308,7 @@ export function buildNetwork(drawing: Drawing, prev: EditorInput): NetworkResult
           lengthM: Math.round(len) / 1000,
           co: totalCo(fittings),
           fittings,
-          source: { key, points: pts, runIds: [...runIds], diffuserIds: nodes[nxt].diffusers },
+          source: { key, points: pts, runIds: [...runIds], diffuserIds: nodes[nxt].diffusers, after },
         })
         lastSize = { widthMm: size.widthMm, heightMm: size.heightMm }
         if (!kids.length) break
@@ -294,7 +318,16 @@ export function buildNetwork(drawing: Drawing, prev: EditorInput): NetworkResult
           return -(d.x * dir.x + d.y * dir.y)
         }
         kids.sort((p, q) => flow[other(q, nxt)] - flow[other(p, nxt)] || turn(p) - turn(q))
-        for (const k of kids.slice(1)) queue.push({ id: nextBranch++, node: nxt, edge: k, parent: id })
+        // The turn into each leg. At a tee: off a straight-through main it is a Y branch,
+        // at a split (no leg straight on) a Y, counted on each leg; a single leg turning is a Bend.
+        const turns = kids.map((k) => angle(dir, dirOf(nxt, other(k, nxt))))
+        const tee = kids.length > 1
+        const straightOn = turns.some((t) => t <= BEND_DEG)
+        const legStart = (i: number): Fitting[] =>
+          turns[i] <= BEND_DEG ? [] : tee ? [fitting(straightOn ? 'yBranch' : 'ySplit')] : [fitting('bend')]
+        kids.slice(1).forEach((k, i) => queue.push({ id: nextBranch++, node: nxt, edge: k, parent: id, start: legStart(i + 1), after: null }))
+        startFits = legStart(0)
+        after = tee ? null : id
         ei = kids[0]
         pts = [{ x: nodes[nxt].x, y: nodes[nxt].y }]
         len = 0
@@ -308,8 +341,39 @@ export function buildNetwork(drawing: Drawing, prev: EditorInput): NetworkResult
   }
   if (stubs) warnings.push(`${stubs} duct leg${stubs > 1 ? 's have' : ' has'} no diffusers and ${stubs > 1 ? 'were' : 'was'} left out.`)
 
+  // Dampers: a PCD in the section whose path passes nearest (within ATTACH).
+  let offDuct = 0
+  const pcd = new Map<string, string[]>()
+  for (const dm of drawing.dampers) {
+    let best: { id: string; d2: number } | null = null
+    for (const sec of sections) {
+      const p = sec.source!.points
+      for (let i = 0; i + 1 < p.length; i++) {
+        const c = closestOnSegment(dm.at.x, dm.at.y, p[i].x, p[i].y, p[i + 1].x, p[i + 1].y)
+        if (!best || c.d2 < best.d2) best = { id: sec.id, d2: c.d2 }
+      }
+    }
+    if (!best || best.d2 > ATTACH * ATTACH) offDuct++
+    else pcd.set(best.id, [...(pcd.get(best.id) ?? []), dm.id])
+  }
+  if (offDuct) warnings.push(`${offDuct} damper${offDuct > 1 ? 's are' : ' is'} not on a duct and ${offDuct > 1 ? 'were' : 'was'} left out.`)
+  const PCD = fitting('pressureControlDamper').name
+  const prevDampers = new Map(prevGenerated.map((s) => [s.source!.key, (s.source!.damperIds ?? []).join()]))
+  for (let i = 0; i < sections.length; i++) {
+    const sec = sections[i]
+    const ids = pcd.get(sec.id) ?? []
+    const source = { ...sec.source!, damperIds: ids }
+    // Custom: a kept section's PCDs change only when its dampers on the plan do.
+    const keep = mode === 'custom' && !fresh.has(sec.id) && prevDampers.get(source.key) === ids.join()
+    const base = sec.fittings.filter((f) => f.name !== PCD)
+    const fittings = keep ? sec.fittings : ids.length ? mergeFitting(base, fitting('pressureControlDamper', ids.length)) : base
+    sections[i] = { ...sec, source, fittings, co: totalCo(fittings) }
+  }
+  // Reducers follow the sizes: every section in Auto, new ones in Custom.
+  const sized = withReducers(sections, mode === 'auto' ? undefined : fresh)
+
   return {
-    input: { globals: prev.globals, branches, sections },
+    input: { globals: prev.globals, branches, sections: sized },
     errors,
     warnings,
     stats: { sections: sections.length, branches: branches.length, diffusers: attached.length, totalLps: flow[root] },

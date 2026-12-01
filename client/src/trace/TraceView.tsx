@@ -10,9 +10,11 @@ import type { SystemResult } from 'duct-engine'
 import type { Plan } from './dxf'
 import { PlanRenderer, hexToRgba, type View } from './PlanRenderer'
 import { SnapIndex, closestOnSegment, type Snap } from './snap'
-import { paintOverlay, type DiffuserInfo, type Palette, type SectionMark, type Selection } from './overlay'
-import { cachedPlan, loadPlan, memoryPlan, planRef } from './planStore'
-import { DEFAULT_DIFFUSER_MM, ahuCorners, newId, runSize, type Drawing, type Pt } from './drawing'
+import { paintOverlay, type DiffuserInfo, type Ghost, type Palette, type SectionMark, type Selection } from './overlay'
+import { cachedPlan, loadPlan, memoryPlan, planKey, planRef } from './planStore'
+import { DEFAULT_DIFFUSER_MM, FLEX_MAX_MM, ahuCorners, ahuSnap, flexTap, keepAhuOn, newId, runSize, segmentBlocked, type Drawing, type Pt } from './drawing'
+import { copyItems, deleteItems, itemKey, itemsInBox, liveItems, moveItems, pasteClip, uniqueItems, type Clip, type Item } from './edit'
+import type { DesignMode } from '../model'
 import type { NetworkResult } from './network'
 import { NumberInput } from '../components/NumberInput'
 import { FittingsEditor } from '../components/FittingsEditor'
@@ -20,7 +22,7 @@ import { LoadingScreen } from '../components/LoadingScreen'
 import { setFittings, updateSection, type EditorInput } from '../model'
 import './TraceView.css'
 
-type Tool = 'select' | 'duct' | 'diffuser' | 'ahu' | 'measure'
+type Tool = 'select' | 'duct' | 'diffuser' | 'damper' | 'ahu' | 'measure'
 
 const TOOLS: { id: Tool; key: string; label: string; icon: string; about: string }[] = [
   {
@@ -28,7 +30,7 @@ const TOOLS: { id: Tool; key: string; label: string; icon: string; about: string
     key: 'V',
     label: 'Select',
     icon: 'M5 3l10 6-4.5 1.5L13 16l-2 1-2.5-5.5L5 14z',
-    about: 'Pick a duct section, diffuser or the AHU to edit it. Drag it, or nudge with the arrow keys (100 mm, Shift 1 m); Delete removes it.',
+    about: 'Pick a duct, diffuser or the AHU to edit it. Drag a box or Ctrl+click to pick several; drag or arrow keys move them. Right-click for more.',
   },
   {
     id: 'duct',
@@ -42,14 +44,21 @@ const TOOLS: { id: Tool; key: string; label: string; icon: string; about: string
     key: 'F',
     label: 'Diffuser',
     icon: 'M4 4h12v12H4zM4 4l12 12M16 4L4 16',
-    about: 'Click on a duct to place one. Type the airflow in l/s first to change it.',
+    about: `Click within ${FLEX_MAX_MM / 1000} m of a duct: it connects with flexible duct to the nearest one. Type the airflow in l/s first to change it.`,
+  },
+  {
+    id: 'damper',
+    key: 'P',
+    label: 'Damper (PCD)',
+    icon: 'M10 3v14M4 6h12v8H4zM6 15l8-10',
+    about: 'Click on a duct to place a pressure control damper. Its loss (Co 1.1) goes into the section it sits in.',
   },
   {
     id: 'ahu',
     key: 'A',
     label: 'AHU / fan start',
     icon: 'M5 5h10v10H5z',
-    about: 'Click the end of the duct the air comes from. The main run starts here.',
+    about: 'Click near the end of the duct the air comes from: the AHU snaps onto it. The main run starts here.',
   },
   {
     id: 'measure',
@@ -66,10 +75,11 @@ const DRAG_PX = 3
 const TOOL_BY_KEY = new Map(TOOLS.map((t) => [t.key.toLowerCase(), t.id]))
 
 const HINTS: Record<Tool, string> = {
-  select: 'Click a duct, diffuser or the AHU to select it · drag or arrow keys to move it (Shift: 1 m) · Delete removes it · right-drag to move around',
+  select: 'Click to select · drag a box or Ctrl+click to pick several · drag or arrows move · Ctrl+C/V/D copy, paste, duplicate · Delete removes · right-click for options, right-drag pans',
   duct: 'Click to start a duct run · end a run and start a new one where the duct size changes',
-  diffuser: 'Click on a duct to place a diffuser · type l/s then Enter to set the airflow',
-  ahu: 'Click where the main run starts (AHU / fan connection)',
+  diffuser: `Click within ${FLEX_MAX_MM / 1000} m of a duct to place a diffuser on flex · type l/s then Enter to set the airflow`,
+  damper: 'Click on a duct to place a pressure control damper (PCD)',
+  ahu: 'Click near the start of the main run: the AHU snaps onto the nearest duct end',
   measure: 'Click two points to measure',
 }
 
@@ -94,10 +104,23 @@ interface Props {
   /** Section selected in either tab (shared with the Sheet). */
   selectedSection: string | null
   onSelectSection: (id: string | null) => void
+  /** Auto: widths and fittings are worked out, so they show but don't edit here. */
+  mode: DesignMode
+  /** Auto: sets the height of the runs a section lies on (the width follows). */
+  onSetHeight: (sectionId: string, heightMm: number | null) => void
+  /** Changes when a different system is opened: the view fits it. */
+  fitKey: number
 }
 
 
 const fmtM = (mm: number) => (mm / 1000).toFixed(2)
+
+/** A damper goes on the duct centreline: the nearest point on a duct, if the click is close to one. */
+const DAMPER_REACH_MM = 600
+function damperGhost(d: Drawing, at: Pt): { kind: 'damper'; at: Pt; onDuct: boolean } {
+  const t = flexTap(d, at)
+  return t && t.lengthMm <= DAMPER_REACH_MM ? { kind: 'damper', at: t.tap, onDuct: true } : { kind: 'damper', at, onDuct: false }
+}
 
 /** Point inside a convex or simple polygon (ray casting). */
 function insidePoly(p: Pt, poly: Pt[]) {
@@ -126,7 +149,7 @@ function readPalette(): Palette {
   }
 }
 
-export function TraceView({ active, drawing, onChange, input, result, linked, network, onInputChange, onLink, selectedSection, onSelectSection }: Props) {
+export function TraceView({ active, drawing, onChange, input, result, linked, network, onInputChange, onLink, selectedSection, onSelectSection, mode, onSetHeight, fitKey }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const planCanvas = useRef<HTMLCanvasElement>(null)
   const overlayCanvas = useRef<HTMLCanvasElement>(null)
@@ -135,7 +158,11 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
   const fileInput = useRef<HTMLInputElement>(null)
 
   // A plan already in memory shows on the first frame: switching tabs is instant.
-  const [plan, setPlan] = useState<Plan | null>(() => memoryPlan(drawing.plan))
+  // The plan under the drawing follows the drawing: another system opened (New, Open,
+  // the worked example) never keeps the last one's plan, origin or extents.
+  const [loaded, setLoaded] = useState<{ key: string; plan: Plan } | null>(null)
+  const drawingPlanKey = drawing.plan ? planKey(drawing.plan) : ''
+  const plan = !drawing.plan ? null : loaded?.key === drawingPlanKey ? loaded.plan : memoryPlan(drawing.plan)
   const [dragOver, setDragOver] = useState(false)
   const [fittingsOpen, setFittingsOpen] = useState(false)
   const [railOpen, setRailOpen] = useState(() => localStorage.getItem(RAIL_KEY) === 'true')
@@ -152,6 +179,39 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
   const [lastQ, setLastQ] = useState(150)
   const [draftCount, setDraftCount] = useState(0)
   const [message, setMessage] = useState<string | null>(null)
+  /** Picked besides the primary selection (box, Ctrl+click): moved, copied and deleted together. */
+  const [extra, setExtra] = useState<Item[]>([])
+  /** What Ctrl+C copied. */
+  const clip = useRef<Clip | null>(null)
+  /** Box being dragged on empty space (screen px); `add` keeps what was picked (Ctrl). */
+  const boxing = useRef<{ x0: number; y0: number; x1: number; y1: number; add: boolean } | null>(null)
+  /** Where the right button went down: released there (no drag) it opens the menu. */
+  const rightPress = useRef<{ x: number; y: number } | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; entries: MenuEntry[] } | null>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  // The menu closes on a press anywhere outside it, on Escape, and when the window loses focus.
+  useEffect(() => {
+    if (!menu) return
+    const outside = (e: PointerEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenu(null)
+    }
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopImmediatePropagation()
+        setMenu(null)
+      }
+    }
+    const close = () => setMenu(null)
+    window.addEventListener('pointerdown', outside, true)
+    window.addEventListener('keydown', key, true)
+    window.addEventListener('blur', close)
+    menuRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
+    return () => {
+      window.removeEventListener('pointerdown', outside, true)
+      window.removeEventListener('keydown', key, true)
+      window.removeEventListener('blur', close)
+    }
+  }, [menu])
   // Checked once up front; a page without WebGL shows a message instead of the plan.
   const [webglError] = useState<string | null>(() =>
     document.createElement('canvas').getContext('webgl') ? null : 'WebGL is not available in this browser.',
@@ -172,7 +232,12 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
   const panning = useRef<{ x: number; y: number } | null>(null)
   /** Dragging a selected object (Select tool): starts after DRAG_PX of movement. */
   const dragging = useRef<{
-    target: { kind: 'diffuser' | 'ahu' | 'run'; id: string }
+    /** A vertex is a grip: the point (world mm, as in `base`) and every run through it. */
+    target:
+      | { kind: 'diffuser' | 'damper' | 'ahu' | 'run'; id: string }
+      | { kind: 'vertex'; at: Pt; runIds: string[] }
+      /** Several picked items; `press` is the one under the press (a click without a drag picks just it). */
+      | { kind: 'group'; items: Item[]; press: Selection }
     grab: Pt
     base: Drawing
     startPx: { x: number; y: number }
@@ -199,30 +264,34 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
   }, [selectedSection, localSelection, input.sections, lastRun])
 
   // Linked to the Sheet: section paths for labels and picking, Ps beside each diffuser.
+  // Only sections that still lie on the drawing's runs: when the drawing can't be built
+  // (say no diffuser is connected after an undo) the Sheet keeps its last good sections,
+  // and those must not be drawn over ducts that are gone or changed.
+  const liveSections = useMemo(
+    () => (linked ? input.sections.filter((s) => s.source && onRuns(s.source.points, s.source.runIds, drawing)) : []),
+    [linked, input.sections, drawing],
+  )
   const sectionMarks = useMemo<SectionMark[]>(
-    () =>
-      linked
-        ? input.sections.filter((s) => s.source).map((s) => ({ id: s.id, points: s.source!.points, widthMm: s.widthMm, runIds: s.source!.runIds }))
-        : [],
-    [linked, input.sections],
+    () => liveSections.map((s) => ({ id: s.id, points: s.source!.points, widthMm: s.widthMm, runIds: s.source!.runIds })),
+    [liveSections],
   )
   const diffuserInfo = useMemo(() => {
     const map = new Map<string, DiffuserInfo>()
     if (!linked || !result) return map
     const byId = new Map(result.sections.map((r) => [r.id, r]))
-    for (const s of input.sections) {
+    for (const s of liveSections) {
       const r = byId.get(s.id)
       if (!r || !s.source) continue
       for (const id of s.source.diffuserIds) map.set(id, { ps: r.staticPressurePa, ok: r.psInBand })
     }
     return map
-  }, [linked, result, input.sections])
+  }, [linked, result, liveSections])
 
   // Everything handlers need, refreshed after every render so they never go stale.
   // A layout effect declared first runs before the effects below and before paint.
-  const live = useRef({ active, drawing, onChange, tool, selection, ortho, snapOn, typed, lastQ, origin, snapIndex, visibleSet, plan, sectionMarks, diffuserInfo, linked, onSelectSection })
+  const live = useRef({ active, drawing, onChange, tool, selection, ortho, snapOn, typed, lastQ, origin, snapIndex, visibleSet, plan, sectionMarks, diffuserInfo, linked, onSelectSection, extra })
   useLayoutEffect(() => {
-    live.current = { active, drawing, onChange, tool, selection, ortho, snapOn, typed, lastQ, origin, snapIndex, visibleSet, plan, sectionMarks, diffuserInfo, linked, onSelectSection }
+    live.current = { active, drawing, onChange, tool, selection, ortho, snapOn, typed, lastQ, origin, snapIndex, visibleSet, plan, sectionMarks, diffuserInfo, linked, onSelectSection, extra }
   })
 
   // ---- painting -----------------------------------------------------------
@@ -241,6 +310,8 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
       text = L.typed ? `${L.typed} m ⏎` : `${fmtM(Math.hypot(dx, dy))} m  ${ang.toFixed(0)}°`
     } else if (c && px && L.tool === 'diffuser') {
       text = `${L.typed || L.lastQ} l/s${L.typed ? ' ⏎' : ''}`
+      const f = flexTap(L.drawing, { x: c.x + L.origin.x, y: c.y + L.origin.y })
+      if (f && f.lengthMm > 1) text += f.connected ? `  flex ${fmtM(f.lengthMm)} m` : `  ${fmtM(f.lengthMm)} m: over ${FLEX_MAX_MM / 1000} m flex limit`
     }
     hud.textContent = text
     hud.style.visibility = text ? 'visible' : 'hidden'
@@ -264,6 +335,19 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
       oc.width = W
       oc.height = H
     }
+    // Placement preview for the tool that puts down a symbol (not while panning).
+    const c = cursor.current
+    const at = c && { x: c.x + L.origin.x, y: c.y + L.origin.y }
+    const ghost: Ghost =
+      !at || panning.current ? null
+      : L.tool === 'diffuser' ? { kind: 'diffuser', at, sizeMm: DEFAULT_DIFFUSER_MM, q: L.typed ? Number(L.typed) : L.lastQ }
+      : L.tool === 'ahu' ? { kind: 'ahu', at: ahuSnap(L.drawing, at) ?? at }
+      : L.tool === 'damper' ? damperGhost(L.drawing, at)
+      : null
+    // The rubber band turns red where the next segment would run over a duct.
+    const dr = draft.current
+    const run = draftRun.current ? L.drawing.ducts.find((r) => r.id === draftRun.current) : undefined
+    const draftBlocked = !!at && dr.length > 0 && segmentBlocked(L.drawing, dr, draftRun.current, dr[dr.length - 1], at, run ? runSize(run).widthMm : undefined)
     paintOverlay(oc.getContext('2d')!, w, h, dpr, {
       view: view.current,
       origin: L.origin,
@@ -275,6 +359,10 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
       palette: palette.current,
       sections: L.sectionMarks,
       diffuserInfo: L.diffuserInfo,
+      ghost,
+      draftBlocked,
+      picked: new Set(pickedOf(L.drawing, L.selection, L.extra).map(itemKey)),
+      box: boxing.current,
     })
     paintHud()
   }, [])
@@ -352,6 +440,11 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
     invalidate(true)
   }, [invalidate])
 
+  // A system was opened: show all of it (a plan, if it has one, fits again once loaded).
+  useEffect(() => {
+    if (fitKey) fitExtents()
+  }, [fitKey, fitExtents])
+
   // Finish a fit that was asked for while the view was hidden.
   useEffect(() => {
     const ro = new ResizeObserver(() => {
@@ -383,7 +476,7 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
       setLoad({ state: 'loading', msg: `Reading ${file.name}…` })
       try {
         const p = await loadPlan(file)
-        setPlan(p)
+        setLoaded({ key: planKey(planRef(file)), plan: p })
         setLoad({ state: 'idle' })
         const L = live.current
         L.onChange({ ...L.drawing, plan: planRef(file) })
@@ -395,10 +488,11 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
     [fitExtents],
   )
 
-  // On opening the tab: restore the plan from the browser cache if this drawing has one.
+  // On opening the tab, or another system: restore the plan from the browser cache if the drawing has one.
   useEffect(() => {
     const ref = live.current.drawing.plan
-    if (!ref || live.current.plan) {
+    if (!ref || memoryPlan(ref)) {
+      setLoad({ state: 'idle' })
       requestAnimationFrame(fitExtents)
       return
     }
@@ -407,7 +501,7 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
     cachedPlan(ref).then((p) => {
       if (cancelled) return
       if (p) {
-        setPlan(p)
+        setLoaded({ key: planKey(ref), plan: p })
         setLoad({ state: 'idle' })
         requestAnimationFrame(fitExtents)
       } else setLoad({ state: 'missing', msg: `Import ${ref.name} again to see the plan under this drawing.` })
@@ -415,7 +509,7 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
     return () => {
       cancelled = true
     }
-  }, [fitExtents])
+  }, [drawingPlanKey, fitExtents])
 
   // ---- editing ------------------------------------------------------------
 
@@ -426,6 +520,15 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
     live.current.onChange(next)
   }, [])
 
+  /** Whether the next segment of the run being drawn, to p (world mm), would run over a duct. */
+  const draftBlocked = useCallback((p: Pt) => {
+    const pts = draft.current
+    if (!pts.length) return false
+    const d = live.current.drawing
+    const run = draftRun.current ? d.ducts.find((r) => r.id === draftRun.current) : undefined
+    return segmentBlocked(d, pts, draftRun.current, pts[pts.length - 1], p, run ? runSize(run).widthMm : undefined)
+  }, [])
+
   /**
    * Adds a point to the run being drawn. The run is saved from its second point
    * on, and every point is its own undo step: Ctrl+Z takes back one segment.
@@ -434,6 +537,10 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
     (p: Pt) => {
       const last = draft.current[draft.current.length - 1]
       if (last && Math.hypot(last.x - p.x, last.y - p.y) < 1) return // double-click lands twice
+      if (last && draftBlocked(p)) {
+        setMessage('A duct can’t run over or across another duct. To split it in two (a Y), press Enter to finish this run, then start a new one from the corner it should split at.')
+        return
+      }
       const pts = [...draft.current, p]
       draft.current = pts
       setDraftCount(pts.length)
@@ -447,7 +554,7 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
         commit({ ...d, ducts: d.ducts.map((r) => (r.id === id ? { ...r, points: pts } : r)) })
       }
     },
-    [commit],
+    [commit, draftBlocked],
   )
 
   /** Ends the run being drawn. Its points are already saved, one undo step each. */
@@ -473,39 +580,84 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
     invalidate()
   }, [invalidate])
 
-  const deleteSelection = useCallback(() => {
-    const { selection: sel, drawing: d } = live.current
-    if (!sel) return
-    if (sel.kind === 'duct') commit({ ...d, ducts: d.ducts.filter((r) => r.id !== sel.id) })
-    // A selected section stands for the duct run that was clicked.
-    if (sel.kind === 'section') commit({ ...d, ducts: d.ducts.filter((r) => r.id !== sel.runId) })
-    if (sel.kind === 'diffuser') commit({ ...d, diffusers: d.diffusers.filter((f) => f.id !== sel.id) })
-    if (sel.kind === 'ahu') commit({ ...d, ahu: null })
-    setSelection(null)
-    live.current.onSelectSection(null)
-  }, [commit])
+  /** Everything picked: the primary selection (a section stands for its run) and the extras. */
+  const pickedNow = useCallback((): Item[] => {
+    const { selection: sel, extra: ex, drawing: d } = live.current
+    return pickedOf(d, sel, ex)
+  }, [])
 
-  /** Moves the selected object; a burst of nudges to the same object is one undo step. */
+  /** Picks these items; the last becomes the primary selection the panel shows. */
+  const setPicked = useCallback((items: Item[]) => {
+    const u = uniqueItems(items)
+    const last = u[u.length - 1]
+    setSelection(last ? { kind: last.kind, id: last.id } : null)
+    live.current.onSelectSection(null)
+    setExtra(u.slice(0, -1))
+  }, [])
+
+  const deleteSelection = useCallback(() => {
+    const items = pickedNow()
+    if (!items.length) return
+    commit(deleteItems(live.current.drawing, items))
+    setPicked([])
+  }, [commit, pickedNow, setPicked])
+
+  /** Pastes `c` with its middle at `at`; what was pasted is picked. */
+  const pasteAt = useCallback(
+    (c: Clip, at: Pt) => {
+      const r = pasteClip(live.current.drawing, c, at)
+      commit(r.drawing)
+      setPicked(r.items)
+    },
+    [commit, setPicked],
+  )
+  const copySelection = useCallback(() => {
+    const items = pickedNow()
+    const c = copyItems(live.current.drawing, items)
+    if (!c) return setMessage(items.length ? 'The AHU is not copied: a system has one.' : 'Select something to copy first.')
+    clip.current = c
+    const n = c.ducts.length + c.diffusers.length + c.dampers.length
+    setMessage(`Copied ${n} item${n > 1 ? 's' : ''} · Ctrl+V pastes at the cursor`)
+  }, [pickedNow])
+  /** Ctrl+V: at the cursor, else 1 m off the original. */
+  const paste = useCallback(
+    (at?: Pt) => {
+      const c = clip.current
+      if (!c) return setMessage('Nothing copied yet: select something and press Ctrl+C.')
+      const cur = cursor.current, o = live.current.origin
+      pasteAt(c, at ?? (cur ? { x: cur.x + o.x, y: cur.y + o.y } : { x: c.anchor.x + 1000, y: c.anchor.y - 1000 }))
+    },
+    [pasteAt],
+  )
+  /** Ctrl+D: a copy 1 m right and 1 m down, picked so it can be dragged into place. */
+  const duplicate = useCallback(() => {
+    const c = copyItems(live.current.drawing, pickedNow())
+    if (c) pasteAt(c, { x: c.anchor.x + 1000, y: c.anchor.y - 1000 })
+  }, [pasteAt, pickedNow])
+  const selectAll = useCallback(() => {
+    const d = live.current.drawing
+    setPicked([
+      ...d.ducts.map((r) => ({ kind: 'duct' as const, id: r.id })),
+      ...d.diffusers.map((f) => ({ kind: 'diffuser' as const, id: f.id })),
+      ...d.dampers.map((f) => ({ kind: 'damper' as const, id: f.id })),
+      ...(d.ahu ? [{ kind: 'ahu' as const, id: 'ahu' }] : []),
+    ])
+  }, [setPicked])
+
+  /** Moves the picked items; a burst of nudges to the same items is one undo step. */
   const lastNudge = useRef<{ key: string; t: number } | null>(null)
   const nudge = useCallback(
     (dx: number, dy: number) => {
-      const { selection: sel, drawing: d } = live.current
-      if (!sel) return
-      const mv = (p: Pt) => ({ x: p.x + dx, y: p.y + dy })
-      const runId = sel.kind === 'section' ? sel.runId : sel.kind === 'duct' ? sel.id : null
-      const next: Drawing =
-        sel.kind === 'diffuser'
-          ? { ...d, diffusers: d.diffusers.map((f) => (f.id === sel.id ? { ...f, at: mv(f.at) } : f)) }
-          : sel.kind === 'ahu'
-            ? { ...d, ahu: d.ahu && mv(d.ahu) }
-            : { ...d, ducts: d.ducts.map((r) => (r.id === runId ? { ...r, points: r.points.map(mv) } : r)) }
-      const key = `${sel.kind}:${runId ?? sel.id}`
+      const items = pickedNow()
+      if (!items.length) return
+      const next = moveItems(live.current.drawing, items, dx, dy)
+      const key = items.map(itemKey).join('|')
       const now = performance.now()
       if (lastNudge.current?.key === key && now - lastNudge.current.t < 800) live.current.onChange(next)
       else commit(next)
       lastNudge.current = { key, t: now }
     },
-    [commit],
+    [commit, pickedNow],
   )
 
   const undo = useCallback(() => {
@@ -543,11 +695,17 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
 
   /** Where a click at (px, py) lands: object snap, then ortho, then free. */
   /** What snapping should ignore: the object being dragged. */
-  type Skip = { ahu?: boolean; runId?: string }
+  type Skip = { ahu?: boolean; runIds?: string[] }
   const resolveCursor = useCallback((px: number, py: number, skip: Skip = {}): Snap => {
     const L = live.current
     const p = toRel(px, py)
     const tol = SNAP_PX / view.current.scale
+    // Drawing a duct into or out of the AHU's footprint: it connects to the AHU's outlet.
+    const foot = L.tool === 'duct' ? ahuCorners(L.drawing) : null
+    if (foot && insidePoly({ x: p.x + L.origin.x, y: p.y + L.origin.y }, foot)) {
+      const a = ahuSnap(L.drawing, L.drawing.ahu!) ?? L.drawing.ahu!
+      return { x: a.x - L.origin.x, y: a.y - L.origin.y, kind: 'end' }
+    }
     if (L.snapOn) {
       // The user's own points first: they are what new ducts connect to.
       let best: Snap | null = null
@@ -560,7 +718,7 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
           best = { x, y, kind }
         }
       }
-      for (const r of L.drawing.ducts) if (r.id !== skip.runId) for (const q of r.points) consider(q, 'end')
+      for (const r of L.drawing.ducts) if (!skip.runIds?.includes(r.id)) for (const q of r.points) consider(q, 'end')
       for (const q of draft.current) consider(q, 'end')
       if (L.drawing.ahu && !skip.ahu) consider(L.drawing.ahu, 'end')
       if (best) return best
@@ -570,7 +728,7 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
       let on: Snap | null = null
       let onD = tol * tol
       for (const r of L.drawing.ducts) {
-        if (r.id === skip.runId) continue
+        if (skip.runIds?.includes(r.id)) continue
         for (let i = 0; i + 1 < r.points.length; i++) {
           const a = r.points[i], b = r.points[i + 1]
           const c = closestOnSegment(p.x, p.y, a.x - L.origin.x, a.y - L.origin.y, b.x - L.origin.x, b.y - L.origin.y)
@@ -617,6 +775,8 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
       return Math.abs(d.at.x - w.x) <= h && Math.abs(d.at.y - w.y) <= h
     })
     if (diff) return { kind: 'diffuser', id: diff.id }
+    const dmp = L.drawing.dampers.find((d) => Math.hypot(d.at.x - w.x, d.at.y - w.y) <= 2 * tol)
+    if (dmp) return { kind: 'damper', id: dmp.id }
     const ahu = ahuCorners(L.drawing)
     if (ahu && (insidePoly(w, ahu) || Math.hypot(L.drawing.ahu!.x - w.x, L.drawing.ahu!.y - w.y) <= tol)) return { kind: 'ahu', id: 'ahu' }
     for (const r of L.drawing.ducts) {
@@ -658,6 +818,7 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
 
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
+      setMenu(null)
       const { x, y } = local(e)
       const before = toRel(x, y)
       const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY
@@ -673,6 +834,8 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
 
     const onDown = (e: PointerEvent) => {
       const { x, y } = local(e)
+      setMenu(null)
+      if (e.button === 2) rightPress.current = { x, y }
       // Right, middle or Space+left drag moves the view; left is only ever a click.
       if (e.button === 2 || e.button === 1 || (e.button === 0 && spaceDown.current)) {
         e.preventDefault()
@@ -682,11 +845,19 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
         return
       }
       if (e.button !== 0) return
-      click(x, y, e.pointerId)
+      click(x, y, e.pointerId, e.ctrlKey || e.metaKey)
     }
 
     /** What a left click does, by tool. */
-    const click = (x: number, y: number, pointerId: number) => {
+    /** Selects what a plain click hit (or nothing), dropping any other picks. */
+    const selectHit = (hit: Selection) => {
+      setExtra([])
+      if (hit?.kind === 'section') setLastRun(hit.runId)
+      setSelection(hit?.kind === 'section' ? null : hit)
+      live.current.onSelectSection(hit?.kind === 'section' ? hit.id : null)
+    }
+
+    const click = (x: number, y: number, pointerId: number, additive: boolean) => {
       const L = live.current
       const c = resolveCursor(x, y)
       const world = { x: c.x + L.origin.x, y: c.y + L.origin.y }
@@ -694,17 +865,46 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
       switch (L.tool) {
         case 'select': {
           const hit = hitTest(x, y)
-          if (hit?.kind === 'section') setLastRun(hit.runId)
-          setSelection(hit?.kind === 'section' ? null : hit)
-          L.onSelectSection(hit?.kind === 'section' ? hit.id : null)
-          if (hit) {
+          const item = hit ? toItem(hit) : null
+          const picked = pickedNow()
+          if (additive) {
+            // Ctrl+click adds or removes one; Ctrl+drag on empty space adds a box.
+            if (item) setPicked(picked.some((i) => itemKey(i) === itemKey(item)) ? picked.filter((i) => itemKey(i) !== itemKey(item)) : [...picked, item])
+            else {
+              boxing.current = { x0: x, y0: y, x1: x, y1: y, add: true }
+              el.setPointerCapture(pointerId)
+            }
+            break
+          }
+          // Press on a duct's end or corner (the square snap marker): a grip, like
+          // AutoCAD's; a drag moves that point in every run through it, so joints stay joined.
+          const onSymbol = hit?.kind === 'diffuser' || hit?.kind === 'damper' || hit?.kind === 'ahu'
+          const gripRuns = c.kind === 'end' && !onSymbol ? L.drawing.ducts.filter((r) => r.points.some((q) => near(q, world))).map((r) => r.id) : []
+          if (item && !gripRuns.length && picked.length > 1 && picked.some((i) => itemKey(i) === itemKey(item))) {
+            // Press on one of several picked: a drag moves them all; a click picks just it.
+            dragging.current = { target: { kind: 'group', items: picked, press: hit }, grab: world, base: L.drawing, startPx: { x, y }, started: false }
+            el.setPointerCapture(pointerId)
+            break
+          }
+          selectHit(hit)
+          if (gripRuns.length) {
+            setSelection({ kind: 'duct', id: gripRuns[0] })
+            L.onSelectSection(null)
+            dragging.current = { target: { kind: 'vertex', at: world, runIds: gripRuns }, grab: world, base: L.drawing, startPx: { x, y }, started: false }
+            el.setPointerCapture(pointerId)
+          } else if (hit) {
             // Press on an object: a drag (past DRAG_PX) moves it.
             const target =
               hit.kind === 'diffuser' ? { kind: 'diffuser' as const, id: hit.id }
+              : hit.kind === 'damper' ? { kind: 'damper' as const, id: hit.id }
               : hit.kind === 'ahu' ? { kind: 'ahu' as const, id: 'ahu' }
               : { kind: 'run' as const, id: hit.kind === 'section' ? hit.runId : hit.id }
-            const raw = toRel(x, y)
-            dragging.current = { target, grab: { x: raw.x + L.origin.x, y: raw.y + L.origin.y }, base: L.drawing, startPx: { x, y }, started: false }
+            // Grab at the snapped point: the drag snaps too, so the run moves by snapped steps and never jumps.
+            dragging.current = { target, grab: world, base: L.drawing, startPx: { x, y }, started: false }
+            el.setPointerCapture(pointerId)
+          } else {
+            // Empty space: drag a box to pick (left to right: wholly inside; right to left: touching).
+            boxing.current = { x0: x, y0: y, x1: x, y1: y, add: false }
             el.setPointerCapture(pointerId)
           }
           break
@@ -717,14 +917,27 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
           const q = L.typed ? Number(L.typed) : L.lastQ
           if (!(q > 0)) break
           commit({ ...L.drawing, diffusers: [...L.drawing.diffusers, { id: newId('f'), at: world, qLps: q }] })
+          const f = flexTap(L.drawing, world)
+          if (f && !f.connected)
+            setMessage(`This diffuser is ${fmtM(f.lengthMm)} m from the nearest duct, over the ${FLEX_MAX_MM / 1000} m flexible duct limit: it is not connected. Move it closer or run a duct to it.`)
           if (L.typed) {
             setLastQ(q)
             setTyped('')
           }
           break
         }
+        case 'damper': {
+          const g = damperGhost(L.drawing, world)
+          if (!g.onDuct) {
+            setMessage('Click on a duct to place the damper.')
+            break
+          }
+          commit({ ...L.drawing, dampers: [...L.drawing.dampers, { id: newId('p'), at: g.at }] })
+          break
+        }
         case 'ahu':
-          commit({ ...L.drawing, ahu: world })
+          // Snaps onto the nearest duct end within reach, so it is always connected.
+          commit({ ...L.drawing, ahu: ahuSnap(L.drawing, world) ?? world })
           setTool('select')
           setSelection({ kind: 'ahu', id: 'ahu' })
           break
@@ -752,28 +965,40 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
         }
         if (d.started) {
           const L = live.current
-          const skip = d.target.kind === 'ahu' ? { ahu: true } : d.target.kind === 'run' ? { runId: d.target.id } : {}
+          const t = d.target
+          const skip =
+            t.kind === 'ahu' ? { ahu: true }
+            : t.kind === 'run' ? { runIds: [t.id] }
+            : t.kind === 'vertex' ? { runIds: t.runIds }
+            : t.kind === 'group' ? { runIds: t.items.filter((i) => i.kind === 'duct').map((i) => i.id), ahu: t.items.some((i) => i.kind === 'ahu') }
+            : {}
           const c = resolveCursor(x, y, skip)
           const to = { x: c.x + L.origin.x, y: c.y + L.origin.y }
           const b = d.base
-          // Diffuser and AHU go to the snapped point; a run moves by the grab point's offset.
+          // Diffuser and AHU go to the snapped point; runs and groups move by the grab point's offset.
+          // An AHU on the end of a duct that moves goes with it.
           const next: Drawing =
-            d.target.kind === 'diffuser'
-              ? { ...b, diffusers: b.diffusers.map((f) => (f.id === d.target.id ? { ...f, at: to } : f)) }
-              : d.target.kind === 'ahu'
-                ? { ...b, ahu: to }
-                : {
-                    ...b,
-                    ducts: b.ducts.map((r) =>
-                      r.id === d.target.id ? { ...r, points: r.points.map((q) => ({ x: q.x + to.x - d.grab.x, y: q.y + to.y - d.grab.y })) } : r,
-                    ),
-                  }
+            t.kind === 'group'
+              ? moveItems(b, t.items, to.x - d.grab.x, to.y - d.grab.y)
+              : t.kind === 'vertex'
+              ? keepAhuOn(b, { ...b, ducts: b.ducts.map((r) => (t.runIds.includes(r.id) ? { ...r, points: r.points.map((q) => (near(q, t.at) ? to : q)) } : r)) })
+              : t.kind === 'diffuser'
+              ? { ...b, diffusers: b.diffusers.map((f) => (f.id === t.id ? { ...f, at: to } : f)) }
+              : t.kind === 'damper'
+                ? { ...b, dampers: b.dampers.map((f) => (f.id === t.id ? { ...f, at: damperGhost(b, to).at } : f)) }
+              : t.kind === 'ahu'
+                ? { ...b, ahu: ahuSnap(b, to) ?? to }
+                : moveItems(b, [{ kind: 'duct', id: t.id }], to.x - d.grab.x, to.y - d.grab.y)
           L.onChange(next)
           cursorPx.current = { x, y }
           cursor.current = c
           invalidate()
           return
         }
+      }
+      if (boxing.current) {
+        boxing.current.x1 = x
+        boxing.current.y1 = y
       }
       // Select tool: show a move cursor over anything draggable.
       if (live.current.tool === 'select' && !panning.current) el.dataset.hover = hitTest(x, y) ? 'move' : ''
@@ -787,10 +1012,80 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
       updateCursor(x, y)
     }
 
+    /** The right-click menu: what can be done with what is under the cursor, or with the drawing. */
+    const openMenu = (x: number, y: number) => {
+      const L = live.current
+      const hit = hitTest(x, y)
+      const item = hit ? toItem(hit) : null
+      let picked = pickedNow()
+      // Right-click on something not picked picks it, as in AutoCAD and file managers.
+      if (item && !picked.some((i) => itemKey(i) === itemKey(item))) {
+        selectHit(hit)
+        picked = [item]
+      }
+      const raw = toRel(x, y)
+      const at = { x: raw.x + L.origin.x, y: raw.y + L.origin.y }
+      const n = picked.length
+      const copyable = picked.some((i) => i.kind !== 'ahu')
+      const entries: MenuEntry[] = []
+      if (item) {
+        if (item.kind === 'duct' && n === 1) {
+          const on = damperGhost(L.drawing, at)
+          entries.push({
+            label: 'Draw a branch from here',
+            run: () => {
+              switchTool('duct')
+              addDraftPoint(on.at)
+            },
+          })
+          entries.push({ label: 'Place a damper here', run: () => commit({ ...live.current.drawing, dampers: [...live.current.drawing.dampers, { id: newId('p'), at: on.at }] }) })
+        }
+        entries.push({ label: n > 1 ? `Copy ${n} items` : 'Copy', keys: 'Ctrl+C', run: copySelection, disabled: !copyable })
+        entries.push({ label: n > 1 ? `Duplicate ${n} items` : 'Duplicate', keys: 'Ctrl+D', run: duplicate, disabled: !copyable })
+        if (clip.current) entries.push({ label: 'Paste here', keys: 'Ctrl+V', run: () => paste(at) })
+        entries.push({ label: n > 1 ? `Delete ${n} items` : 'Delete', keys: 'Del', run: deleteSelection, danger: true })
+      } else {
+        entries.push({ label: 'Paste here', keys: 'Ctrl+V', run: () => paste(at), disabled: !clip.current })
+        entries.push({ label: 'Select all', keys: 'Ctrl+A', run: selectAll })
+        if (n) entries.push({ label: 'Clear selection', keys: 'Esc', run: () => setPicked([]) })
+        entries.push({ label: 'Zoom to fit', keys: 'Home', run: fitExtents })
+      }
+      // Kept inside the canvas.
+      const w = wrapRef.current!
+      setMenu({ x: Math.max(4, Math.min(x, w.clientWidth - 236)), y: Math.max(4, Math.min(y, w.clientHeight - entries.length * 32 - 16)), entries })
+    }
+
     const onUp = (e: PointerEvent) => {
-      if (dragging.current) {
+      const { x, y } = local(e)
+      const release = () => el.hasPointerCapture(e.pointerId) && el.releasePointerCapture(e.pointerId)
+      const bx = boxing.current
+      if (bx) {
+        boxing.current = null
+        release()
+        const L = live.current
+        if (Math.hypot(bx.x1 - bx.x0, bx.y1 - bx.y0) > DRAG_PX) {
+          const a = toRel(bx.x0, bx.y0), b = toRel(bx.x1, bx.y1), o = L.origin
+          const box = { x0: a.x + o.x, y0: a.y + o.y, x1: b.x + o.x, y1: b.y + o.y }
+          const items = itemsInBox(L.drawing, box, bx.x1 < bx.x0)
+          setPicked(bx.add ? [...pickedNow(), ...items] : items)
+        }
+        invalidate()
+      }
+      const d = dragging.current
+      if (d) {
         dragging.current = null
-        if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId)
+        release()
+        // A click (no drag) on one of several picked: just that one.
+        if (d.target.kind === 'group' && !d.started) selectHit(d.target.press)
+      }
+      // Right-click without a drag: finishes a duct being drawn (as in AutoCAD), else the menu.
+      const rp = rightPress.current
+      if (e.button === 2 && rp) {
+        rightPress.current = null
+        if (Math.hypot(x - rp.x, y - rp.y) <= DRAG_PX) {
+          if (draft.current.length) finishRun()
+          else openMenu(x, y)
+        }
       }
       if (panning.current) {
         panning.current = null
@@ -828,7 +1123,7 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
       el.removeEventListener('contextmenu', noMenu)
     }
     // toRel/hitTest only read refs, so they are safe to capture once.
-  }, [addDraftPoint, commit, finishRun, invalidate, resolveCursor, updateCursor])
+  }, [addDraftPoint, commit, copySelection, deleteSelection, duplicate, finishRun, fitExtents, invalidate, paste, pickedNow, resolveCursor, selectAll, setPicked, switchTool, updateCursor])
 
   // ---- keyboard -----------------------------------------------------------
 
@@ -853,6 +1148,15 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
         return e.shiftKey ? redo() : undo()
       }
       if (mod && e.key.toLowerCase() === 'y') return (e.preventDefault(), redo())
+      if (mod && !draft.current.length) {
+        const k = e.key.toLowerCase()
+        const act = k === 'c' ? copySelection : k === 'v' ? () => paste() : k === 'd' ? duplicate : k === 'a' ? selectAll : null
+        if (act) {
+          e.preventDefault()
+          setMenu(null)
+          return act()
+        }
+      }
       if (mod) return
 
       // Typed value: a length (duct, measure) or an airflow (diffuser).
@@ -871,8 +1175,9 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
             measureFrom.current = null
             invalidate()
           } else {
+            setMenu(null)
             setTool('select')
-            setSelection(null)
+            setPicked([])
           }
           return
         case 'Enter':
@@ -916,7 +1221,7 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
           return
       }
       // Arrow keys nudge the selection: 100 mm, or 1 m with Shift (world y points up).
-      if (e.key.startsWith('Arrow') && L.selection && !draft.current.length) {
+      if (e.key.startsWith('Arrow') && pickedNow().length && !draft.current.length) {
         e.preventDefault()
         const step = e.shiftKey ? 1000 : 100
         const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
@@ -933,7 +1238,7 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('keyup', onKey)
     }
-  }, [addDraftPoint, deleteSelection, finishRun, fitExtents, invalidate, nudge, redo, switchTool, undo, updateCursor])
+  }, [addDraftPoint, copySelection, deleteSelection, duplicate, finishRun, fitExtents, invalidate, nudge, paste, pickedNow, redo, selectAll, setPicked, switchTool, undo, updateCursor])
 
   // ---- panels -------------------------------------------------------------
 
@@ -949,6 +1254,7 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
   const setSize = (patch: { widthMm?: number; heightMm?: number | null }) =>
     selSection && onInputChange(updateSection(input, selSection.id, patch))
   const failed = result?.flags.length ?? 0
+  const pickedCount = pickedOf(drawing, selection, extra).length
 
   const hint =
     message ??
@@ -959,18 +1265,20 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
   return (
     <div className="trace">
       <aside className="rail" aria-label="Tools">
-        {/* One toggle, always in this spot: its arrow flips to show expand vs collapse. */}
-        <button
-          className="tool rail-toggle"
-          aria-expanded={railOpen}
-          title={railOpen ? 'Collapse tool descriptions' : 'Show what each tool does'}
-          onClick={() => setRailOpen((o) => !o)}
-        >
-          <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden>
-            <path d="M4 4v12M8 10h8M12.5 6.5L16 10l-3.5 3.5" />
-          </svg>
-        </button>
-        <span className="rail-divider" />
+        {/* One toggle, always in this spot: its arrow flips to show expand vs collapse.
+            Its head row lines up with the open panel's header, which never scrolls. */}
+        <div className="rail-head">
+          <button
+            className="tool rail-toggle"
+            aria-expanded={railOpen}
+            title={railOpen ? 'Collapse tool descriptions' : 'Show what each tool does'}
+            onClick={() => setRailOpen((o) => !o)}
+          >
+            <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden>
+              <path d="M4 4v12M8 10h8M12.5 6.5L16 10l-3.5 3.5" />
+            </svg>
+          </button>
+        </div>
         {TOOLS.map((t) => (
           <button
             key={t.id}
@@ -986,16 +1294,19 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
           </button>
         ))}
         <span className="rail-gap" />
-        <button className="tool" title="Zoom to extents (Home)" onClick={fitExtents}>
-          <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden>
-            <path d={FIT_ICON} />
-          </svg>
-        </button>
+        <div className="rail-foot">
+          <button className="tool" title="Zoom to extents (Home)" onClick={fitExtents}>
+            <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden>
+              <path d={FIT_ICON} />
+            </svg>
+          </button>
+        </div>
 
         {/* Expanded: over the canvas, so the plan never reflows. */}
         <div className="rail-panel" data-open={railOpen} aria-hidden={!railOpen}>
-          {/* The rail's toggle sits over this header's left end. */}
+          {/* The rail's toggle sits over this header's left end. Only the list below scrolls. */}
           <header>Tools</header>
+          <div className="rail-list">
           {TOOLS.map((t) => (
             <button
               key={t.id}
@@ -1027,8 +1338,11 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
               <span className="tool-about">Fit the whole plan in view.</span>
             </span>
           </button>
+          </div>
           <p className="rail-help">
-            Right-drag to move around · scroll to zoom
+            Right-drag to move around · scroll to zoom · right-click for options
+            <br />
+            Ctrl+C / V / D copy, paste, duplicate · Ctrl+A all
             <br />
             Esc cancels · Ctrl+Z undoes · F8 ortho · F3 snap
           </p>
@@ -1056,7 +1370,32 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
         <canvas ref={planCanvas} className="plan-canvas" data-ready={plan ? 'true' : 'false'} />
         <canvas ref={overlayCanvas} className="overlay-canvas" data-tool={tool} />
         <div ref={hudRef} className="hud mono" />
-        {!plan && load.state !== 'loading' && (
+        {menu && (
+          <div
+            ref={menuRef}
+            className="context-menu"
+            role="menu"
+            style={{ left: menu.x, top: menu.y }}
+            onContextMenu={(e) => e.preventDefault()}
+          >
+            {menu.entries.map((m) => (
+              <button
+                key={m.label}
+                role="menuitem"
+                className={m.danger ? 'danger' : undefined}
+                disabled={m.disabled}
+                onClick={() => {
+                  setMenu(null)
+                  m.run()
+                }}
+              >
+                <span>{m.label}</span>
+                {m.keys && <kbd>{m.keys}</kbd>}
+              </button>
+            ))}
+          </div>
+        )}
+        {!plan && load.state !== 'loading' && (!drawing.ducts.length || load.state !== 'idle') && (
           <div className="empty-state">
             <p>{load.state === 'missing' ? load.msg : 'Drop a DXF floor plan here, or'}</p>
             <button className="primary" onClick={() => fileInput.current?.click()}>
@@ -1140,8 +1479,13 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
           {!selection && (
             <>
               <h3>Selection</h3>
-              <p className="muted">Nothing selected. Press V and click a duct, diffuser or the AHU.</p>
+              <p className="muted">Nothing selected. Press V and click a duct, diffuser or the AHU, or drag a box around several.</p>
             </>
+          )}
+          {selection && extra.length > 0 && (
+            <p className="muted multi-note">
+              {pickedCount} items picked: drag or arrow keys move them all, Ctrl+C / Ctrl+D copy or duplicate, Delete removes them. Below: the last one picked.
+            </p>
           )}
 
           {selection?.kind === 'section' && selSection && (
@@ -1150,18 +1494,34 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
               <div className="size-row">
                 <label className="field">
                   W
-                  <NumberInput value={selSection.widthMm} min={0} onChange={(v) => v && setSize({ widthMm: v })} />
+                  {mode === 'auto' ? (
+                    <span className="mono locked" title="Auto: sized to put every take-off in band">{selSection.widthMm}</span>
+                  ) : (
+                    <NumberInput value={selSection.widthMm} min={0} onChange={(v) => v && setSize({ widthMm: v })} />
+                  )}
                 </label>
                 <label className="field">
                   H
-                  <NumberInput value={selSection.heightMm} min={0} allowNull onChange={(v) => setSize({ heightMm: v })} />
+                  <NumberInput
+                    value={selSection.heightMm}
+                    min={0}
+                    allowNull
+                    onChange={(v) => (mode === 'auto' ? onSetHeight(selSection.id, v) : setSize({ heightMm: v }))}
+                  />
                 </label>
                 <small>mm</small>
               </div>
-              <button className="fittings-button" onClick={() => setFittingsOpen(true)}>
-                <span>{selSection.fittings.length ? selSection.fittings.map((f) => (f.count > 1 ? `${f.name} ×${f.count}` : f.name)).join(', ') : 'Add fittings…'}</span>
-                <span className="mono muted">{selSection.co || ''}</span>
-              </button>
+              {mode === 'auto' ? (
+                <p className="fittings-auto" title="Auto: from the drawing (bends, tees, dampers) and the sizes (reducers)">
+                  <span>{selSection.fittings.length ? selSection.fittings.map((f) => (f.count > 1 ? `${f.name} ×${f.count}` : f.name)).join(', ') : 'No fittings'}</span>
+                  <span className="mono muted">{selSection.co || ''}</span>
+                </p>
+              ) : (
+                <button className="fittings-button" onClick={() => setFittingsOpen(true)}>
+                  <span>{selSection.fittings.length ? selSection.fittings.map((f) => (f.count > 1 ? `${f.name} ×${f.count}` : f.name)).join(', ') : 'Add fittings…'}</span>
+                  <span className="mono muted">{selSection.co || ''}</span>
+                </button>
+              )}
               {selResult && (
                 <dl>
                   <dt>Q</dt>
@@ -1251,6 +1611,16 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
             </>
           )}
 
+          {selection?.kind === 'damper' && (
+            <>
+              <h3>Pressure control damper</h3>
+              <p className="muted">
+                Adds a PCD (Co 1.1) to the section it sits in{linked ? '' : ' once the Sheet is built from the drawing'}. Drag it along the duct to move it.
+              </p>
+              <button onClick={deleteSelection}>Delete</button>
+            </>
+          )}
+
           {selection?.kind === 'ahu' && (
             <>
               <h3>AHU</h3>
@@ -1302,4 +1672,35 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
       )}
     </div>
   )
+}
+
+/** Whether every point of a section's path lies on one of the given duct runs (within 5 mm). */
+function onRuns(points: Pt[], runIds: string[], drawing: Drawing): boolean {
+  const runs = drawing.ducts.filter((r) => runIds.includes(r.id))
+  if (runs.length !== new Set(runIds).size) return false
+  return points.every((p) =>
+    runs.some((r) => r.points.some((a, i) => i > 0 && closestOnSegment(p.x, p.y, r.points[i - 1].x, r.points[i - 1].y, a.x, a.y).d2 <= 25)),
+  )
+}
+
+/** Two drawing points are the same joint (within 5 mm). */
+const near = (a: Pt, b: Pt) => Math.hypot(a.x - b.x, a.y - b.y) <= 5
+
+/** Everything picked: the extras, then the primary selection; only what still exists. */
+function pickedOf(d: Drawing, sel: Selection, extra: Item[]): Item[] {
+  return liveItems(d, uniqueItems([...extra, ...(sel ? [toItem(sel)] : [])]))
+}
+
+/** The drawing element a selection stands for: a section stands for the run that was clicked. */
+function toItem(sel: NonNullable<Selection>): Item {
+  return sel.kind === 'section' ? { kind: 'duct', id: sel.runId } : { kind: sel.kind, id: sel.id }
+}
+
+/** A right-click menu line. */
+interface MenuEntry {
+  label: string
+  keys?: string
+  run: () => void
+  disabled?: boolean
+  danger?: boolean
 }
