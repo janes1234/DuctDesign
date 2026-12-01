@@ -9,6 +9,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { SystemResult } from 'duct-engine'
 import type { Plan } from './dxf'
 import { PlanRenderer, hexToRgba, type View } from './PlanRenderer'
+import { ControlsPanel } from './ControlsPanel'
 import { SnapIndex, closestOnSegment, type Snap } from './snap'
 import { paintOverlay, type DiffuserInfo, type Ghost, type Palette, type SectionMark, type Selection } from './overlay'
 import { cachedPlan, loadPlan, memoryPlan, planKey, planRef } from './planStore'
@@ -56,7 +57,7 @@ const TOOLS: { id: Tool; key: string; label: string; icon: string; about: string
   {
     id: 'ahu',
     key: 'A',
-    label: 'AHU / fan start',
+    label: 'AHU',
     icon: 'M5 5h10v10H5z',
     about: 'Click near the end of the duct the air comes from: the AHU snaps onto it. The main run starts here.',
   },
@@ -69,19 +70,29 @@ const TOOLS: { id: Tool; key: string; label: string; icon: string; about: string
   },
 ]
 const FIT_ICON = 'M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4'
-const RAIL_KEY = 'duct-design:rail-open'
+// v2: the panel now opens by default, so an older saved "closed" doesn't carry over.
+const RAIL_KEY = 'duct-design:rail-open-v2'
 /** Movement (px) before a press on a selected object becomes a drag. */
 const DRAG_PX = 3
 const TOOL_BY_KEY = new Map(TOOLS.map((t) => [t.key.toLowerCase(), t.id]))
 
-const HINTS: Record<Tool, string> = {
-  select: 'Click to select · drag a box or Ctrl+click to pick several · drag or arrows move · Ctrl+C/V/D copy, paste, duplicate · Delete removes · right-click for options, right-drag pans',
-  duct: 'Click to start a duct run · end a run and start a new one where the duct size changes',
-  diffuser: `Click within ${FLEX_MAX_MM / 1000} m of a duct to place a diffuser on flex · type l/s then Enter to set the airflow`,
-  damper: 'Click on a duct to place a pressure control damper (PCD)',
-  ahu: 'Click near the start of the main run: the AHU snaps onto the nearest duct end',
-  measure: 'Click two points to measure',
+/** What each tool does, one action per line, listed under Controls. */
+const STEPS: Record<Tool, string[]> = {
+  select: [
+    'Click to select',
+    'Drag a box or Ctrl+click to pick several: left to right picks what is wholly inside, right to left anything it touches',
+    'Drag or arrow keys move',
+    'Delete removes',
+    'Right-click for options',
+  ],
+  duct: ['Click to start a duct run', 'End a run and start a new one where the duct size changes', 'Right-click returns to Select'],
+  diffuser: [`Click within ${FLEX_MAX_MM / 1000} m of a duct to place a diffuser on flex`, 'Type l/s then Enter to set the airflow', 'Right-click returns to Select'],
+  damper: ['Click on a duct to place a pressure control damper (PCD)', 'Right-click returns to Select'],
+  ahu: ['Click near the start of the main run: the AHU snaps onto the nearest duct end', 'Right-click returns to Select'],
+  measure: ['Click two points to measure', 'Right-click returns to Select'],
 }
+/** While a duct run is being drawn. */
+const DRAFT_STEPS = ['Click the next point', 'Type a length in m + Enter', 'Enter or double-click finishes', 'Backspace removes a point', 'Right-click finishes and returns to Select']
 
 const SNAP_PX = 10
 const MIN_SCALE = 0.0005 // px per mm
@@ -165,7 +176,9 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
   const plan = !drawing.plan ? null : loaded?.key === drawingPlanKey ? loaded.plan : memoryPlan(drawing.plan)
   const [dragOver, setDragOver] = useState(false)
   const [fittingsOpen, setFittingsOpen] = useState(false)
-  const [railOpen, setRailOpen] = useState(() => localStorage.getItem(RAIL_KEY) === 'true')
+  const [railOpen, setRailOpen] = useState(() => localStorage.getItem(RAIL_KEY) !== 'false')
+  /** The expanded panel also says what each tool does (its help button). */
+  const [railHelp, setRailHelp] = useState(false)
   useEffect(() => localStorage.setItem(RAIL_KEY, String(railOpen)), [railOpen])
   const [load, setLoad] = useState<{ state: 'idle' | 'loading' | 'error' | 'missing'; msg?: string }>({ state: 'idle' })
   const [tool, setTool] = useState<Tool>('select')
@@ -185,7 +198,7 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
   const clip = useRef<Clip | null>(null)
   /** Box being dragged on empty space (screen px); `add` keeps what was picked (Ctrl). */
   const boxing = useRef<{ x0: number; y0: number; x1: number; y1: number; add: boolean } | null>(null)
-  /** Where the right button went down: released there (no drag) it opens the menu. */
+  /** Where the right button went down: released there (no drag): the menu in Select, else back to Select. */
   const rightPress = useRef<{ x: number; y: number } | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; entries: MenuEntry[] } | null>(null)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -1048,7 +1061,7 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
         entries.push({ label: 'Paste here', keys: 'Ctrl+V', run: () => paste(at), disabled: !clip.current })
         entries.push({ label: 'Select all', keys: 'Ctrl+A', run: selectAll })
         if (n) entries.push({ label: 'Clear selection', keys: 'Esc', run: () => setPicked([]) })
-        entries.push({ label: 'Zoom to fit', keys: 'Home', run: fitExtents })
+        entries.push({ label: 'Fit', keys: 'Home', run: fitExtents })
       }
       // Kept inside the canvas.
       const w = wrapRef.current!
@@ -1078,13 +1091,18 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
         // A click (no drag) on one of several picked: just that one.
         if (d.target.kind === 'group' && !d.started) selectHit(d.target.press)
       }
-      // Right-click without a drag: finishes a duct being drawn (as in AutoCAD), else the menu.
+      // Right-click without a drag: in Select it opens the menu; in any other tool it finishes
+      // any duct being drawn, clears the selection and goes back to Select. A right drag pans (see onDown).
       const rp = rightPress.current
       if (e.button === 2 && rp) {
         rightPress.current = null
         if (Math.hypot(x - rp.x, y - rp.y) <= DRAG_PX) {
-          if (draft.current.length) finishRun()
-          else openMenu(x, y)
+          if (live.current.tool === 'select') openMenu(x, y)
+          else {
+            switchTool('select')
+            setPicked([])
+            invalidate()
+          }
         }
       }
       if (panning.current) {
@@ -1256,11 +1274,8 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
   const failed = result?.flags.length ?? 0
   const pickedCount = pickedOf(drawing, selection, extra).length
 
-  const hint =
-    message ??
-    (tool === 'duct' && draftCount > 0
-      ? 'Click the next point · type a length in m + Enter · Enter or double-click finishes · Backspace removes a point'
-      : HINTS[tool])
+  const steps = tool === 'duct' && draftCount > 0 ? DRAFT_STEPS : STEPS[tool]
+  const toolLabel = TOOLS.find((t) => t.id === tool)!.label
 
   return (
     <div className="trace">
@@ -1271,7 +1286,7 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
           <button
             className="tool rail-toggle"
             aria-expanded={railOpen}
-            title={railOpen ? 'Collapse tool descriptions' : 'Show what each tool does'}
+            title={railOpen ? 'Collapse the tool names' : 'Show the tool names'}
             onClick={() => setRailOpen((o) => !o)}
           >
             <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden>
@@ -1295,7 +1310,7 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
         ))}
         <span className="rail-gap" />
         <div className="rail-foot">
-          <button className="tool" title="Zoom to extents (Home)" onClick={fitExtents}>
+          <button className="tool" title="Fit the whole plan (Home)" onClick={fitExtents}>
             <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden>
               <path d={FIT_ICON} />
             </svg>
@@ -1303,10 +1318,21 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
         </div>
 
         {/* Expanded: over the canvas, so the plan never reflows. */}
-        <div className="rail-panel" data-open={railOpen} aria-hidden={!railOpen}>
+        <div className="rail-panel" data-open={railOpen} data-help={railHelp} aria-hidden={!railOpen}>
           {/* The rail's toggle sits over this header's left end. Only the list below scrolls. */}
-          <header>Tools</header>
-          <div className="rail-list">
+          <header>
+            Tools
+            <button
+              className="rail-help-toggle"
+              aria-pressed={railHelp}
+              tabIndex={railOpen ? 0 : -1}
+              title={railHelp ? 'Hide what each tool does' : 'Show what each tool does'}
+              onClick={() => setRailHelp((h) => !h)}
+            >
+              ?
+            </button>
+          </header>
+          <div className="rail-list" data-help={railHelp}>
           {TOOLS.map((t) => (
             <button
               key={t.id}
@@ -1323,7 +1349,7 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
                   {t.label}
                   <kbd>{t.key}</kbd>
                 </span>
-                <span className="tool-about">{t.about}</span>
+                {railHelp && <span className="tool-about">{t.about}</span>}
               </span>
             </button>
           ))}
@@ -1333,19 +1359,12 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
             </svg>
             <span className="tool-text">
               <span className="tool-name">
-                Zoom to extents<kbd>Home</kbd>
+                Fit<kbd>Home</kbd>
               </span>
-              <span className="tool-about">Fit the whole plan in view.</span>
+              {railHelp && <span className="tool-about">Fit the whole plan in view.</span>}
             </span>
           </button>
           </div>
-          <p className="rail-help">
-            Right-drag to move around · scroll to zoom · right-click for options
-            <br />
-            Ctrl+C / V / D copy, paste, duplicate · Ctrl+A all
-            <br />
-            Esc cancels · Ctrl+Z undoes · F8 ortho · F3 snap
-          </p>
         </div>
       </aside>
 
@@ -1370,6 +1389,7 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
         <canvas ref={planCanvas} className="plan-canvas" data-ready={plan ? 'true' : 'false'} />
         <canvas ref={overlayCanvas} className="overlay-canvas" data-tool={tool} />
         <div ref={hudRef} className="hud mono" />
+        <ControlsPanel tool={toolLabel} steps={steps} rail={!railOpen ? 'closed' : railHelp ? 'help' : 'names'} />
         {menu && (
           <div
             ref={menuRef}
@@ -1651,7 +1671,7 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
       </aside>
 
       <footer className="statusbar">
-        <span className="hint">{hint}</span>
+        {message && <span className="hint">{message}</span>}
         <span className="spacer" />
         <span ref={coordsRef} className="coords mono" />
         <button className="toggle" aria-pressed={snapOn} title="Object snap (F3)" onClick={() => setSnapOn((s) => !s)}>

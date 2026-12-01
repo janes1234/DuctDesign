@@ -398,7 +398,8 @@
   top: 0;
   bottom: 0;
   left: 0;
-  width: 264px;
+  /* Names only: narrow. With help (the ? button) wide enough for the descriptions. */
+  width: 152px;
   display: flex;
   flex-direction: column;
   background: var(--surface);
@@ -413,6 +414,10 @@
     opacity var(--t-exit) var(--ease-out),
     transform var(--t-exit) var(--ease-out),
     visibility 0s linear var(--t-exit);
+}
+
+.rail-panel[data-help='true'] {
+  width: 264px;
 }
 
 .rail-panel[data-open='true'] {
@@ -439,6 +444,35 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ink-muted);
+}
+
+/* Help: top right of the header, shows what each tool does. */
+.rail-help-toggle {
+  margin-left: auto;
+  margin-right: var(--s2);
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--hairline);
+  border-radius: 50%;
+  background: none;
+  font: 600 12px var(--font-sans);
+  letter-spacing: 0;
+  color: var(--ink-muted);
+  transition: none;
+}
+
+.rail-help-toggle[aria-pressed='true'] {
+  background: var(--accent-tint);
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rail-help-toggle:hover:not([aria-pressed='true']) {
+    background: var(--sunk);
+    color: var(--ink);
+  }
 }
 
 /* The only part of the panel that scrolls, so nothing slides under the toggle. */
@@ -509,20 +543,36 @@
   color: var(--ink-muted);
 }
 
+/* Names only: one compact line per tool, icon centred on it. */
+.rail-list[data-help='false'] {
+  gap: 0;
+  padding: var(--s1);
+}
+
+.rail-list[data-help='false'] .tool-row {
+  align-items: center;
+  gap: var(--s2);
+  padding: 5px var(--s2);
+}
+
+.rail-list[data-help='false'] .tool-text {
+  flex: 1;
+}
+
+.rail-list[data-help='false'] .tool-name {
+  flex: 1;
+  justify-content: space-between;
+  font-size: 12px;
+}
+
+.rail-list[data-help='false'] .tool-row svg {
+  margin-top: 0;
+}
+
 .tool-about {
   font-size: 12px;
   line-height: 1.35;
   color: var(--ink-muted);
-}
-
-.rail-help {
-  flex: none;
-  margin: 0;
-  padding: var(--s2) var(--s3);
-  font-size: 11px;
-  line-height: 1.6;
-  color: var(--ink-muted);
-  border-top: 1px solid var(--hairline);
 }
 
 @media (prefers-reduced-motion: reduce) {

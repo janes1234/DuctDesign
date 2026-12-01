@@ -1,0 +1,113 @@
+/* Floating controls list: bottom-left of the canvas, the counterpart of the System panel.
+   Opens and closes instantly, like it. */
+.controls-panel {
+  position: absolute;
+  z-index: 5;
+  left: var(--s3);
+  bottom: var(--s3);
+  width: 300px;
+  max-height: calc(100% - 2 * var(--s3));
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-float);
+}
+
+/* Clear of the expanded tool panel (its width less the 44px over the rail). */
+.controls-panel[data-rail='names'] {
+  left: calc(152px - 44px + var(--s3));
+}
+
+.controls-panel[data-rail='help'] {
+  left: calc(264px - 44px + var(--s3));
+}
+
+.controls-panel[data-open='false'] {
+  width: auto;
+}
+
+.controls-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  height: 32px;
+  padding: 0 var(--s2) 0 var(--s3);
+  border: none;
+  background: none;
+  text-align: left;
+  transition: none;
+}
+
+.controls-head:active:not(:disabled) {
+  transform: none;
+}
+
+.controls-title {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.controls-summary {
+  flex: 1;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.controls-head svg {
+  flex: none;
+  color: var(--ink-muted);
+}
+
+.controls-body {
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--s2) var(--s3) var(--s3);
+  border-top: 1px solid var(--hairline);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.controls-body h3 {
+  margin: var(--s2) 0 var(--s1);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.controls-body h3:first-child {
+  margin-top: 0;
+}
+
+.controls-body ul {
+  margin: 0;
+  padding-left: var(--s4);
+}
+
+.controls-body dl {
+  margin: 0;
+}
+
+.controls-body dl div {
+  display: grid;
+  grid-template-columns: 104px 1fr;
+  gap: var(--s2);
+  padding: 2px 0;
+}
+
+.controls-body dt,
+.controls-body dd {
+  margin: 0;
+}
+
+.controls-body kbd {
+  font: 11px var(--font-mono);
+  color: var(--ink);
+}

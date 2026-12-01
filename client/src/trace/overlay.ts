@@ -296,17 +296,16 @@ export function paintOverlay(ctx: CanvasRenderingContext2D, w: number, h: number
   }
   if (s.measureFrom && s.cursor) rubberBand(ctx, sx(s.measureFrom), sy(s.measureFrom), s.cursor, view, w, h, c.accent)
 
-  // Selection box: left to right a window (solid, picks what is wholly inside),
-  // right to left a crossing (dashed, picks anything it touches), as in AutoCAD.
+  // Selection box, always dashed: left to right a window (picks what is wholly inside),
+  // right to left a crossing (picks anything it touches), as in AutoCAD.
   if (s.box) {
     const b = s.box
-    const crossing = b.x1 < b.x0
     ctx.save()
     ctx.globalAlpha = 0.08
     ctx.fillStyle = c.accent
     ctx.fillRect(Math.min(b.x0, b.x1), Math.min(b.y0, b.y1), Math.abs(b.x1 - b.x0), Math.abs(b.y1 - b.y0))
     ctx.globalAlpha = 1
-    ctx.setLineDash(crossing ? [6, 4] : [])
+    ctx.setLineDash([6, 4])
     ctx.strokeStyle = c.accent
     ctx.lineWidth = 1
     ctx.strokeRect(Math.min(b.x0, b.x1) + 0.5, Math.min(b.y0, b.y1) + 0.5, Math.abs(b.x1 - b.x0), Math.abs(b.y1 - b.y0))
