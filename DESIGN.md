@@ -3,13 +3,13 @@ version: alpha
 name: Drafting Table
 description: >-
   Design system for the even-pressure duct design app. A technical-drawing register:
-  drafting-film paper, graphite ink, one safety-orange accent for whatever the engineer
+  drafting-film paper, graphite ink, one blueprint-blue accent for whatever the engineer
   is acting on right now. Built for speed and for long sessions of precise numeric work.
 colors:
   # Light: drafting film and graphite
-  primary: "#B84C0E"
-  primary-hover: "#A6440B"
-  primary-tint: "#F6E2D4"
+  primary: "#1A5BB0"
+  primary-hover: "#164E98"
+  primary-tint: "#DFE8F5"
   on-primary: "#FFFFFF"
   paper: "#F4F2EC"
   surface: "#FBFAF7"
@@ -25,8 +25,8 @@ colors:
   ochre: "#7A5400"
   ochre-tint: "#F3E8CC"
   # Dark: graphite model space
-  dark-primary: "#F0813D"
-  dark-primary-hover: "#F59A5E"
+  dark-primary: "#64A2F2"
+  dark-primary-hover: "#86B7F5"
   dark-paper: "#1C1F22"
   dark-surface: "#24282C"
   dark-sunk: "#181A1D"
@@ -312,7 +312,7 @@ and DraftSight: keyboard-first, crosshair cursor, snap markers, typed lengths. T
 feel like a well-kept drafting table, not like a SaaS dashboard.
 
 **The direction is Drafting Table.** Drafting-film paper, graphite ink, hairline rules, square
-corners, monospace figures, and one safety-orange accent. It is deliberately quiet so the
+corners, monospace figures, and one blueprint-blue accent. It is deliberately quiet so the
 drawing and the numbers are the loudest things on screen.
 
 **What it gives up:** softness and first-glance friendliness. There are no illustrations, no
@@ -341,16 +341,16 @@ Two families: **paper and graphite** for everything, and **one accent** for the 
 - **Hairline (#D9D5CA)** and **rule (#ABA698)** are the drafting rules: hairline between rows,
   rule under headers and around the canvas.
 
-**Safety orange (#B84C0E)** is the single accent, after the survey-marker and safety orange of
-building sites. Its one job is *what you are acting on now*: the active tool, the line being
+**Blueprint blue (#1A5BB0)** is the single accent, after the blue of the blueprint and the
+draftsman's blue pencil. Its one job is *what you are acting on now*: the active tool, the line being
 drawn, snap markers, the selected duct, and the one primary button per view. It is never used
 for status, never as a large fill, and should cover under 5% of any screen. **Primary-tint
-(#F6E2D4)** is its selection fill (selected rows, the active tool's background).
+(#DFE8F5)** is its selection fill (selected rows, the active tool's background).
 
 Status colours are taken from drawing-office practice, not from a stock palette:
 
 - **Redline (#B4231C)**: the reviewer's red pen. Failed checks, invalid input, errors.
-  Because it sits near orange, a redline value is always also **bold** and usually carries a
+  A redline value is always also **bold** and usually carries a
   message; colour is never the only signal.
 - **Stamp green (#2E6B3B)**: the "approved" stamp. Only for values that meet a target
   (Ps within band). Never for decoration.
@@ -358,11 +358,11 @@ Status colours are taken from drawing-office practice, not from a stock palette:
 
 **Brand indigo (#4B3FD8; #7D72F0 on dark)** is the company mark's colour: a four-arm swirl
 of spiralling strands. It appears only in the logo (top bar, loading screen) and is never used for UI, so
-it never competes with safety orange.
+it never competes with blueprint blue, which sits clearly bluer (less violet) than it.
 
 **Dark theme (graphite model space).** AutoCAD users work on a dark model space, so dark is a
 first-class theme, not an inversion. Paper becomes **#1C1F22**, surface **#24282C**, sunk
-**#181A1D**; ink becomes paper-tinted **#E8E5DD**. The accent brightens to **#F0813D** with
+**#181A1D**; ink becomes paper-tinted **#E8E5DD**. The accent brightens to **#64A2F2** with
 graphite text on it; redline, stamp and ochre brighten to **#F07468**, **#7CC58A**, **#E2B954**.
 Floor plans are shown with their linework inverted to light-on-dark at the muted ink value.
 Every `dark-*` token has the same job as its light twin.
@@ -424,6 +424,10 @@ Never mix a rounded container with square children of the same size, and never g
   buttons (`tool-button`) are 32px square, with the shortcut key shown in their tooltip.
 - **Tool rail.** The active tool is `tool-button-active`: primary-tint background, ink icon.
   One tool is always active; Esc returns to Select.
+  It opens by default to icon, name and key per tool; the ? at the top right of the open panel
+  adds what each tool does. The controls (the current tool's steps, then the mouse and keys that
+  always work) live in a collapsible **Controls** panel at the canvas's bottom left, the
+  counterpart of the System panel; the status bar keeps only messages, coordinates and modes.
 - **Inputs.** Monospace, right-aligned, 24px tall. An input that doesn't parse turns
   `input-error` but keeps what was typed; it never resets the user's text.
 - **Calculated cells.** `cell-calculated` on sunk. A failed check turns the value
@@ -431,7 +435,8 @@ Never mix a rounded container with square children of the same size, and never g
 - **Dynamic input.** While drawing, a small ink tooltip follows the cursor with the current
   length and angle, and accepts a typed length (AutoCAD's dynamic input). Enter commits.
 - **Canvas.** The plan draws in ink-muted at 1px; ducts draw in ink at 3px; the line being
-  drawn, snap markers and the selection are safety orange. Contrast between plan and ducts
+  drawn, snap markers and the selection are blueprint blue. The selection box is always dashed,
+  whichever way it is dragged. Contrast between plan and ducts
   comes from weight, not from a second colour.
 - **Banners** sit above the table: `banner-error` for failed checks, `banner-ok` when all
   pass, `banner-warning` for notes.
@@ -460,7 +465,7 @@ input and result.
 
 ## Do's and Don'ts
 
-- **Do** keep safety orange for the one thing being acted on. If something else needs
+- **Do** keep blueprint blue for the one thing being acted on. If something else needs
   emphasis, use weight, position or a hairline.
 - **Don't** add a second accent colour, a gradient, or a coloured icon set.
 - **Do** set every number in IBM Plex Mono, right-aligned in tables, with its unit beside or
