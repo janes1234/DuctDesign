@@ -4,7 +4,7 @@ import { GlobalsPanel } from './components/GlobalsPanel'
 import { SystemTable } from './components/SystemTable'
 import { TraceView } from './trace/TraceView'
 import { buildNetwork } from './trace/network'
-import type { Drawing } from './trace/drawing'
+import { fitEndsToDiffusers, type Drawing } from './trace/drawing'
 import { AppMenu, type Theme } from './components/AppMenu'
 import { emptySystem, parseSystem, type DesignMode, type DuctSystem } from './model'
 import { autoSize } from './autosize'
@@ -19,7 +19,7 @@ type Tab = 'sheet' | 'trace'
 function loadSaved(): DuctSystem {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) return parseSystem(JSON.parse(raw))
+    if (raw) return derive(parseSystem(JSON.parse(raw)))
   } catch {
     // Corrupt or old save: start empty.
   }
@@ -83,7 +83,8 @@ function App() {
   const [opened, setOpened] = useState(0)
   const replace = (next: DuctSystem) => {
     if (!confirm('Replace the current system? Unsaved changes will be lost.')) return
-    setSystem(next)
+    // Rebuild the Sheet from the drawing as loaded (loading fits duct ends to diffusers).
+    setSystem(derive(next))
     setOpened((n) => n + 1)
   }
 
@@ -129,7 +130,8 @@ function App() {
   const network = useMemo(() => buildNetwork(system.drawing, system.input, system.mode), [system.drawing, system.input, system.mode])
 
   /** Drawing edits from Trace; when linked, the Sheet's sections follow immediately. */
-  const changeDrawing = (drawing: Drawing) => setSystem((s) => derive(autoLink({ ...s, drawing })))
+  // A duct end short of a diffuser's take-off is lengthened so the spigot sits on the duct.
+  const changeDrawing = (drawing: Drawing) => setSystem((s) => derive(autoLink({ ...s, drawing: fitEndsToDiffusers(drawing) })))
 
   // Auto mode sizing. A big floor takes tens of ms, too slow for every pointer move,
   // so it runs once the drawing, globals or mode have settled.

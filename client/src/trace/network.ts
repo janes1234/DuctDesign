@@ -23,7 +23,7 @@ import type { Branch } from 'duct-engine'
 import type { DesignMode, EditorInput, EditorSection, Fitting } from '../model'
 import { totalCo } from '../model'
 import { REDUCER_RUN_MM, fitting, mergeFitting, reducerAtTakeOff, withReducers } from '../fittings'
-import { DEFAULT_DUCT, FLEX_MAX_MM, ahuSnap, runSize, type Drawing, type Pt } from './drawing'
+import { DEFAULT_DUCT, END_CAP_MM, FLEX_DIA_MM, FLEX_MAX_MM, ahuSnap, runSize, type Drawing, type Pt } from './drawing'
 import { closestOnSegment } from './snap'
 
 /** Where a section came from on the drawing. Saved with the section. */
@@ -273,9 +273,14 @@ export function buildNetwork(drawing: Drawing, prev: EditorInput, mode: DesignMo
       runIds.add(edges[ei].runId)
       pts.push({ x: nodes[nxt].x, y: nodes[nxt].y })
       // Legs without any diffuser downstream are stubs: left out.
+      let cap: Pt | null = null
       const kids = children(nxt).filter((k) => {
-        const live = flow[other(k, nxt)] > 0
-        if (!live) stubs++
+        const far = other(k, nxt)
+        const live = flow[far] > 0
+        // A short end cap past the last spigot is not a forgotten leg.
+        const endCap = nodes[far].edges.length === 1 && edges[k].len <= END_CAP_MM + FLEX_DIA_MM
+        if (!live && !endCap) stubs++
+        if (!live && endCap) cap = { x: nodes[far].x, y: nodes[far].y }
         return live
       })
       // Run-to-run joint (end of one drawn run, start of the next) = deliberate section break.
@@ -308,7 +313,8 @@ export function buildNetwork(drawing: Drawing, prev: EditorInput, mode: DesignMo
           lengthM: Math.round(len) / 1000,
           co: totalCo(fittings),
           fittings,
-          source: { key, points: pts, runIds: [...runIds], diffuserIds: nodes[nxt].diffusers, after },
+          // The end cap is drawn with the section (it carries no air, so not in its length).
+          source: { key, points: cap && !kids.length ? [...pts, cap] : pts, runIds: [...runIds], diffuserIds: nodes[nxt].diffusers, after },
         })
         lastSize = { widthMm: size.widthMm, heightMm: size.heightMm }
         if (!kids.length) break

@@ -98,7 +98,8 @@ export function parseDrawing(json: unknown): Drawing {
   }
   const sz = d.ahuSize
   const ahuSize = sz && sz.lengthMm > 0 && sz.widthMm > 0 ? { lengthMm: sz.lengthMm, widthMm: sz.widthMm } : { ...DEFAULT_AHU }
-  return { plan, ducts, diffusers, dampers, ahu: isPt(d.ahu) ? d.ahu : null, ahuSize, layers }
+  // Drawings saved before ducts were lengthened to their diffusers get the same fit on load.
+  return fitEndsToDiffusers({ plan, ducts, diffusers, dampers, ahu: isPt(d.ahu) ? d.ahu : null, ahuSize, layers })
 }
 
 /** Width and height a run is drawn and sized with before the Sheet takes over. */
@@ -235,4 +236,50 @@ export function keepAhuOn(before: Drawing, after: Drawing): Drawing {
     return after
   }
   return after
+}
+
+/** Duct carried on past the far side of the last spigot to the end cap (mm). */
+export const END_CAP_MM = 100
+
+/**
+ * Lengthens a duct whose open end falls short of a diffuser's take-off, so the spigot sits
+ * wholly on the duct: the end moves on along its last segment to the diffuser's line, plus
+ * half the flex and END_CAP_MM. Ends that join another run or the AHU are left alone, and
+ * ducts are only ever lengthened (trim one by moving its end). Same drawing back if nothing moves.
+ */
+export function fitEndsToDiffusers(d: Drawing): Drawing {
+  if (!d.diffusers.length || !d.ducts.length) return d
+  const need = FLEX_DIA_MM / 2 + END_CAP_MM
+  const near = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.y - q.y) <= 5
+  let ducts = d.ducts
+  for (const f of d.diffusers) {
+    // The run (and end) this diffuser's flex reaches: nearest centreline, as flexTap.
+    let best: { ri: number; si: number; t: number; d2: number } | null = null
+    ducts.forEach((r, ri) => {
+      for (let si = 0; si + 1 < r.points.length; si++) {
+        const a = r.points[si], b = r.points[si + 1]
+        const c = closestOnSegment(f.at.x, f.at.y, a.x, a.y, b.x, b.y)
+        if (!best || c.d2 < best.d2) best = { ri, si, t: c.t, d2: c.d2 }
+      }
+    })
+    const hit = best as { ri: number; si: number; t: number; d2: number } | null
+    if (!hit) continue
+    const run = ducts[hit.ri]
+    const last = run.points.length - 1
+    // Which end: the last segment towards its end point, or the first towards its start.
+    const end = hit.si === last - 1 && hit.t > 0.5 ? last : hit.si === 0 && hit.t < 0.5 ? 0 : -1
+    if (end < 0) continue
+    const E = run.points[end], P = run.points[end === 0 ? 1 : last - 1]
+    if ((d.ahu && near(E, d.ahu)) || ducts.some((o, oi) => oi !== hit.ri && onRun(E, o.points))) continue
+    const ux = E.x - P.x, uy = E.y - P.y
+    const L = Math.hypot(ux, uy)
+    if (L < 1) continue
+    const along = ((f.at.x - P.x) * ux + (f.at.y - P.y) * uy) / L
+    const across = Math.abs((f.at.x - P.x) * uy - (f.at.y - P.y) * ux) / L
+    // Only diffusers off the side near the end; one far beyond it is drawn there on purpose.
+    if (across > FLEX_MAX_MM || along + need <= L || along > L + FLEX_MAX_MM) continue
+    const to = { x: P.x + (ux / L) * (along + need), y: P.y + (uy / L) * (along + need) }
+    ducts = ducts.map((r, ri) => (ri === hit.ri ? { ...r, points: r.points.map((q, qi) => (qi === end ? to : q)) } : r))
+  }
+  return ducts === d.ducts ? d : { ...d, ducts }
 }
