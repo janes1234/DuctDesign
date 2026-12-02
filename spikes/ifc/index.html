@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DuctDesign · IFC spike</title>
+  <style>
+    :root { font: 14px/1.4 'IBM Plex Sans', system-ui, sans-serif; color: #1f2328; }
+    body { margin: 0; display: grid; grid-template: auto 1fr / 1fr 320px; height: 100vh; }
+    header { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid #d0d7de; background: #f6f8fa; }
+    header h1 { font-size: 14px; margin: 0 12px 0 0; }
+    button, label.btn { font: inherit; padding: 4px 10px; border: 1px solid #d0d7de; border-radius: 4px; background: #fff; cursor: pointer; }
+    label.btn input { display: none; }
+    #status { margin-left: auto; font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #57606a; }
+    #viewer { position: relative; min-height: 0; }
+    aside { border-left: 1px solid #d0d7de; overflow: auto; padding: 12px; font-size: 13px; }
+    aside h2 { font-size: 13px; margin: 0 0 8px; }
+    aside table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+    aside td { padding: 2px 4px; border-bottom: 1px solid #eaeef2; vertical-align: top; }
+    aside td:first-child { color: #57606a; width: 45%; }
+    aside .pset { font-weight: 600; margin-top: 8px; }
+    aside label.row { display: grid; grid-template-columns: 70px 1fr 56px; gap: 6px; align-items: center; margin: 4px 0; }
+    aside output { font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>IFC spike</h1>
+    <button id="sample">Sample layout</button>
+    <button id="demo">Demo: in building</button>
+    <label class="btn">Open project<input id="project" type="file" accept=".json" /></label>
+    <label class="btn">Add building .ifc<input id="building" type="file" accept=".ifc" /></label>
+    <button id="download">Download .ifc</button>
+    <label class="btn"><input id="parametric" type="checkbox" style="display:inline" checked /> Parametric 3D</label>
+    <button id="gallery">Bend gallery</button>
+    <span id="status"></span>
+  </header>
+  <div id="viewer"></div>
+  <aside id="info"><h2>Click an element</h2><p>Its IFC type, name and property sets show here.</p></aside>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

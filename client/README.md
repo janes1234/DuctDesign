@@ -1,32 +1,31 @@
-# React + TypeScript + Vite
+# DuctDesign client
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+The browser app: React + TypeScript + Vite. UI follows [`../DESIGN.md`](../DESIGN.md).
+What the product must do is in [`../docs/REQUIREMENTS.md`](../docs/REQUIREMENTS.md).
 
-Currently, two official plugins are available:
+## Where things are
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+| Folder | What |
+|---|---|
+| `src/` | App shell, Sheet (`components/SystemTable.tsx`), fittings (`fittings.ts`), Auto-mode sizing (`autosize.ts`) |
+| `src/trace/` | Trace tab: DXF floor plan import (`dxf.ts`, in a worker), drawing ducts, diffusers, dampers and the AHU (`drawing.ts`, `edit.ts`), network building (`network.ts`) |
+| `../engine/` | The calc engine (friction, fittings, pressures, checks); see its README |
+| `../spikes/ifc/` | Spike: drawing → IFC and 3D (That Open Engine + three.js), parametric fittings |
 
-## React Compiler
+## Against the requirements
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+- Submission page (REQUIREMENTS U1): plan + layout ✅ (DXF), airflows ✅; site elevation,
+  terminal details, heights, material, aspect ratio ⬜.
+- Preset views (U2): 3D view to move in from `spikes/ifc`.
+- Results tables (U3): the Sheet.
+- Auto-sizing loop (F7): `autosize.ts`, widths only so far.
+- Export page (U4): ⬜.
 
-## Expanding the Oxlint configuration
+## Commands
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```sh
+npm install
+npm run dev      # http://localhost:5173
+npm test
+npm run lint
 ```
-
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.

@@ -270,3 +270,16 @@ broken the sheet's behaviour.
 | **Co**       | loss coefficient of a fitting; fitting loss = Co × Pv                             |
 | **Cc,b**     | loss coefficient at a branch inlet                                                |
 | **Regain**   | Ps going up when a duct widens and the air slows                                  |
+
+---
+
+## 12. Coming next (from docs/REQUIREMENTS.md)
+
+The client's 2026-12-02 brief adds sizing inputs the engine does not take yet:
+
+- **Site elevation above sea level** → air density (today a single `airDensityKgM3`).
+- **Duct material / internal finish per duct** → roughness per section (today one `roughnessMm`).
+- **Maximum duct aspect ratio** → a new check, and a bound for auto-sizing.
+- **Min/max velocity and pressure tolerance** as user settings: already possible through
+  `limits` and `toleranceTargetPa`.
+- **Loss coefficients for every element** from Spoormaker's tables (replacing the typical values).
