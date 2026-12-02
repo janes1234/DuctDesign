@@ -54,3 +54,37 @@ export function withReducers(sections: EditorSection[], only?: Set<string>): Edi
     return { ...s, fittings, co: totalCo(fittings) }
   })
 }
+
+/**
+ * A reducer never sits at a take-off: where the size changes at a node with a spigot,
+ * the transition starts this far downstream of the spigot (mm). The take-off's static
+ * pressure, the design target, is then read in the upstream (larger) duct, as calculated.
+ */
+export const TAKEOFF_CLEAR_MM = 150
+
+/** Run length a section needs after a take-off for its reducer to fit clear of it (mm). */
+export const REDUCER_RUN_MM = TAKEOFF_CLEAR_MM + TRANSITION_MM
+
+type P = { x: number; y: number }
+
+/** Splits a polyline at distance d along it: [head, tail]; tail is null if d is past the end. */
+export function splitAt(pts: P[], d: number): [P[], P[] | null] {
+  let left = d
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i]
+    const l = Math.hypot(b.x - a.x, b.y - a.y)
+    if (left < l) {
+      const t = left / l
+      const m = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
+      return [[...pts.slice(0, i), m], [m, ...pts.slice(i)]]
+    }
+    left -= l
+  }
+  return [pts, null]
+}
+
+/** True when this section's reducer would sit at the take-off ending the section it follows. */
+export function reducerAtTakeOff(s: EditorSection, byId: Map<string, EditorSection>): boolean {
+  const up = s.source?.after ? byId.get(s.source.after) : undefined
+  return !!up && (up.spigotQLps > 0 || !!up.source?.diffuserIds.length) && !!reducerBetween(up, s)
+}

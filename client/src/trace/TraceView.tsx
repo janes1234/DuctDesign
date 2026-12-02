@@ -21,6 +21,7 @@ import { NumberInput } from '../components/NumberInput'
 import { FittingsEditor } from '../components/FittingsEditor'
 import { LoadingScreen } from '../components/LoadingScreen'
 import { setFittings, updateSection, type EditorInput } from '../model'
+import { TAKEOFF_CLEAR_MM, reducerAtTakeOff, splitAt } from '../fittings'
 import './TraceView.css'
 
 type Tool = 'select' | 'duct' | 'diffuser' | 'damper' | 'ahu' | 'measure'
@@ -285,7 +286,22 @@ export function TraceView({ active, drawing, onChange, input, result, linked, ne
     [linked, input.sections, drawing],
   )
   const sectionMarks = useMemo<SectionMark[]>(
-    () => liveSections.map((s) => ({ id: s.id, points: s.source!.points, widthMm: s.widthMm, runIds: s.source!.runIds })),
+    () => {
+      // A reducer never sits at a take-off: the upstream size carries on past the spigot
+      // and the size changes TAKEOFF_CLEAR_MM downstream of it.
+      const byId = new Map(liveSections.map((s) => [s.id, s]))
+      const marks = new Map(liveSections.map((s) => [s.id, { id: s.id, points: s.source!.points, widthMm: s.widthMm, runIds: s.source!.runIds }]))
+      for (const s of liveSections) {
+        if (!reducerAtTakeOff(s, byId)) continue
+        const up = marks.get(s.source!.after!)!
+        const me = marks.get(s.id)!
+        const [head, tail] = splitAt(me.points, TAKEOFF_CLEAR_MM)
+        if (!tail) continue
+        marks.set(up.id, { ...up, points: [...up.points, ...head.slice(1)] })
+        marks.set(s.id, { ...me, points: tail })
+      }
+      return [...marks.values()]
+    },
     [liveSections],
   )
   const diffuserInfo = useMemo(() => {

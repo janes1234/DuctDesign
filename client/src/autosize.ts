@@ -6,7 +6,7 @@
 // velocity ≤ 8 m/s set the narrowest, velocity ≥ 2.5 m/s the widest.
 // Same drawing in, same sizes out: it always starts from the same first guess.
 import { DEFAULT_LIMITS, calculateSystem, circleAreaMm2, equivalentDiameterMm, frictionRatePaM, velocityMs, type SystemResult } from 'duct-engine'
-import { withReducers } from './fittings'
+import { REDUCER_RUN_MM, withReducers } from './fittings'
 import type { EditorInput, EditorSection } from './model'
 
 /** Sheet-metal width step (mm). */
@@ -65,7 +65,32 @@ export function autoSize(input: EditorInput): AutoSizeResult {
     hi.set(s.id, b)
     return w === s.widthMm ? s : { ...s, widthMm: w }
   })
-  sections = withReducers(sections)
+  // A section too short to hold a reducer clear of the take-off before it keeps that
+  // take-off's size: no size change there, so the sizer never moves it on its own.
+  const takeOffAt = (s: EditorSection) => s.spigotQLps > 0 || !!s.source?.diffuserIds.length
+  const tied = new Set(
+    input.sections
+      .filter((s) => {
+        const up = s.source?.after ? input.sections.find((u) => u.id === s.source!.after) : undefined
+        return !!up && takeOffAt(up) && s.lengthM * 1000 < REDUCER_RUN_MM && (up.heightMm ?? null) === (s.heightMm ?? null)
+      })
+      .map((s) => s.id),
+  )
+  const keepTied = (list: EditorSection[]): EditorSection[] => {
+    const byId = new Map(list.map((s) => [s.id, s]))
+    for (let pass = 0, changed = true; changed && pass < list.length; pass++) {
+      changed = false
+      for (const id of tied) {
+        const s = byId.get(id)!
+        const w = byId.get(s.source!.after!)!.widthMm
+        if (s.widthMm === w) continue
+        byId.set(id, { ...s, widthMm: w })
+        changed = true
+      }
+    }
+    return list.map((s) => byId.get(s.id)!)
+  }
+  sections = withReducers(keepTied(sections))
 
   // Walk order within each branch, and which sections have a take-off.
   const byBranch = new Map<number, EditorSection[]>()
@@ -114,6 +139,7 @@ export function autoSize(input: EditorInput): AutoSizeResult {
       const candidates = [list[k], ...upstreamFree(list[k], ps)]
       let step = false
       for (const c of candidates) {
+        if (tied.has(c.id)) continue
         const cur = sections[idx.get(c.id)!]
         const w = cur.widthMm + want * SIZE_STEP_MM
         if (w < lo.get(c.id)! || w > hi.get(c.id)! || (moves.get(c.id) ?? 0) >= MAX_MOVES) continue
@@ -142,7 +168,7 @@ export function autoSize(input: EditorInput): AutoSizeResult {
       if (froze) continue
       break
     }
-    sections = withReducers(sections)
+    sections = withReducers(keepTied(sections))
     for (const [b, list] of byBranch) byBranch.set(b, list.map((s) => sections[idx.get(s.id)!]))
     res = calc(sections)
   }

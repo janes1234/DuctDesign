@@ -22,7 +22,7 @@
 import type { Branch } from 'duct-engine'
 import type { DesignMode, EditorInput, EditorSection, Fitting } from '../model'
 import { totalCo } from '../model'
-import { fitting, mergeFitting, withReducers } from '../fittings'
+import { REDUCER_RUN_MM, fitting, mergeFitting, reducerAtTakeOff, withReducers } from '../fittings'
 import { DEFAULT_DUCT, FLEX_MAX_MM, ahuSnap, runSize, type Drawing, type Pt } from './drawing'
 import { closestOnSegment } from './snap'
 
@@ -371,6 +371,14 @@ export function buildNetwork(drawing: Drawing, prev: EditorInput, mode: DesignMo
   }
   // Reducers follow the sizes: every section in Auto, new ones in Custom.
   const sized = withReducers(sections, mode === 'auto' ? undefined : fresh)
+  // A reducer goes clear of a take-off (before or after it, never at it): the section
+  // after the take-off must be long enough to hold the clearance and the transition.
+  const byId = new Map(sized.map((s) => [s.id, s]))
+  const cramped = sized.filter((s) => reducerAtTakeOff(s, byId) && s.lengthM * 1000 < REDUCER_RUN_MM).map((s) => s.id)
+  if (cramped.length)
+    warnings.push(
+      `Size change too close to a take-off at ${cramped.join(', ')}: the reducer needs ${REDUCER_RUN_MM} mm of duct after the spigot. Move the take-off, or keep the size through that section.`,
+    )
 
   return {
     input: { globals: prev.globals, branches, sections: sized },
